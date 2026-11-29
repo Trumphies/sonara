@@ -6,10 +6,16 @@ import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.drawable.BitmapDrawable
 import android.os.Build
 import android.view.View
 import android.widget.RemoteViews
+import androidx.core.content.ContextCompat
 import coil.Coil
 import coil.request.ImageRequest
 import com.sonara.app.MainActivity
@@ -23,25 +29,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/**
- * Widget home screen (v1.10.17) — remote control pemutaran app, BUKAN
- * pemutar sendiri. Dua ukuran (2×1 dan 4×1) memakai satu provider
- * class ini dengan metadata berbeda di manifest.
- *
- * State dibaca dari PlayerManager lewat StateFlow yang SAMA dengan
- * yang dipakai notifikasi media (currentTrack + isPlaying) — tidak
- * ada service/DB baru. Update di-push dari dua tempat:
- * - PlaybackService: tiap ganti lagu / toggle play-pause (jalur yang
- *   sama dengan refresh notifikasi).
- * - AppWidgetProvider.onUpdate: saat widget ditambahkan / sistem
- *   meminta (proses app mungkin mati → empty state jujur).
- *
- * Tombol bekerja tanpa membuka app: PendingIntent langsung ke
- * PlaybackService dengan ACTION_* yang sama dengan tombol
- * notifikasi. Tap bagian lain widget → buka MainActivity.
- * Tidak ada permission baru. Tampilan di launcher Infinix XOS
- * (grid + mask) di luar kendali app — hanya bisa dibuktikan dari HP.
- */
 class SonaraWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(
         context: Context,
@@ -55,27 +42,18 @@ class SonaraWidgetProvider : AppWidgetProvider() {
 object SonaraWidget {
     private val widgetScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
-    /** Artwork terakhir yang berhasil dimuat (dipakai ulang antar-push). */
     @Volatile
     private var lastArtwork: Bitmap? = null
 
     @Volatile
     private var lastArtworkUrl: String? = null
 
-    /** Minta refresh dari konteks sinkron (provider). Fire-and-forget. */
     fun requestRefresh(context: Context) {
         widgetScope.launch {
             runCatching { refresh(context.applicationContext) }
         }
     }
 
-    /**
-     * Baca state player + muat artwork (cache Coil yang sama dengan
-     * UI/notifikasi), lalu push RemoteViews ke SEMUA instance widget
-     * (kedua ukuran). Dipanggil PlaybackService tiap status putar
-     * berubah — suspend supaya pemuatan artwork tidak memblokir
-     * thread pemanggil.
-     */
     suspend fun refresh(context: Context) {
         val app = context.applicationContext as? SonaraApplication
         val player = runCatching { app?.player }.getOrNull()
@@ -132,16 +110,18 @@ object SonaraWidget {
         artwork: Bitmap?,
     ): RemoteViews {
         val views = RemoteViews(context.packageName, layoutRes)
-        // Tap bagian mana pun yang bukan tombol → buka app.
         views.setOnClickPendingIntent(R.id.widget_root, openAppIntent(context))
         if (track == null) {
             views.setViewVisibility(R.id.widget_content, View.GONE)
             views.setViewVisibility(R.id.widget_empty, View.VISIBLE)
-            views.setImageViewResource(R.id.widget_artwork, R.drawable.ic_logo_ripples)
+            views.setImageViewBitmap(R.id.widget_artwork, fallbackArtwork(context))
             views.setViewVisibility(R.id.widget_play_pause, View.GONE)
             views.setViewVisibility(R.id.widget_next, View.GONE)
             if (hasPrevButton(layoutRes)) {
                 views.setViewVisibility(R.id.widget_prev, View.GONE)
+            }
+            if (hasEq(layoutRes)) {
+                views.setViewVisibility(R.id.widget_eq, View.GONE)
             }
             return views
         }
@@ -158,15 +138,44 @@ object SonaraWidget {
         }
         views.setTextViewText(R.id.widget_title, track.title)
         views.setTextViewText(R.id.widget_artist, track.artist)
-        if (artwork != null) {
-            views.setImageViewBitmap(R.id.widget_artwork, artwork)
-        } else {
-            views.setImageViewResource(R.id.widget_artwork, R.drawable.ic_logo_ripples)
+        if (hasStatusLabel(layoutRes)) {
+            views.setTextViewText(
+                R.id.widget_status,
+                if (playing) "● LIVE" else "● PAUSED",
+            )
+            views.setTextColor(
+                R.id.widget_status,
+                if (playing) 0xFFFFF8EC.toInt() else 0xFF8A8378.toInt(),
+            )
+            views.setInt(
+                R.id.widget_status,
+                "setBackgroundResource",
+                if (playing) R.drawable.widget_status_live else R.drawable.widget_status_paused,
+            )
         }
-        views.setImageViewResource(
-            R.id.widget_play_pause,
-            if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
-        )
+        if (hasEq(layoutRes)) {
+            views.setViewVisibility(R.id.widget_eq, View.VISIBLE)
+            views.setImageViewBitmap(R.id.widget_eq, eqBitmap(playing))
+        }
+        if (artwork != null) {
+            views.setImageViewBitmap(R.id.widget_artwork, discArtwork(context, artwork))
+        } else {
+            views.setImageViewBitmap(R.id.widget_artwork, fallbackArtwork(context))
+        }
+        val buttonBitmap = playPauseBitmap(context, playing)
+        if (buttonBitmap != null) {
+            views.setInt(
+                R.id.widget_play_pause,
+                "setBackgroundResource",
+                android.R.color.transparent,
+            )
+            views.setImageViewBitmap(R.id.widget_play_pause, buttonBitmap)
+        } else {
+            views.setImageViewResource(
+                R.id.widget_play_pause,
+                if (playing) R.drawable.widget_ic_pause else R.drawable.widget_ic_play,
+            )
+        }
         views.setOnClickPendingIntent(
             R.id.widget_play_pause,
             serviceIntent(context, PlaybackService.ACTION_TOGGLE, 1001),
@@ -180,6 +189,162 @@ object SonaraWidget {
 
     private fun hasPrevButton(layoutRes: Int): Boolean =
         layoutRes == R.layout.widget_sonara_wide
+
+    private fun hasStatusLabel(layoutRes: Int): Boolean =
+        layoutRes == R.layout.widget_sonara_wide
+
+    private fun hasEq(layoutRes: Int): Boolean =
+        layoutRes == R.layout.widget_sonara_wide
+
+    private const val RING_SWEEP = 223f
+
+    private fun discArtwork(context: Context, src: Bitmap): Bitmap {
+        val size = minOf(src.width, src.height).coerceAtLeast(1)
+        val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val c = size / 2f
+        val clip = Path().apply {
+            addCircle(c, c, c, Path.Direction.CW)
+        }
+        canvas.clipPath(clip)
+        val sx = (src.width - size) / 2
+        val sy = (src.height - size) / 2
+        canvas.drawBitmap(
+            src,
+            Rect(sx, sy, sx + size, sy + size),
+            RectF(0f, 0f, size.toFloat(), size.toFloat()),
+            null,
+        )
+        val groovePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x40FFF8EC.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = (size * 0.006f).coerceAtLeast(1f)
+        }
+        for (fraction in floatArrayOf(0.78f, 0.62f, 0.46f, 0.30f)) {
+            canvas.drawCircle(c, c, c * fraction, groovePaint)
+        }
+        val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFF4E24.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = size * 0.035f
+        }
+        canvas.drawCircle(c, c, c - ringPaint.strokeWidth / 2f, ringPaint)
+        val holePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFF4E24.toInt()
+            style = Paint.Style.FILL
+        }
+        canvas.drawCircle(c, c, size * 0.09f, holePaint)
+        val holeRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFFF8EC.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = size * 0.02f
+        }
+        canvas.drawCircle(c, c, size * 0.10f, holeRingPaint)
+        return out
+    }
+
+    private fun fallbackArtwork(context: Context): Bitmap {
+        val size = 256
+        val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val c = size / 2f
+        val discPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFFF8EC.toInt()
+            style = Paint.Style.FILL
+        }
+        canvas.drawCircle(c, c, c, discPaint)
+        val mark = ContextCompat.getDrawable(context, R.drawable.ic_logo_ripples)
+        if (mark != null) {
+            val inset = (size * 0.15f).toInt()
+            mark.setBounds(inset, inset, size - inset, size - inset)
+            mark.draw(canvas)
+        } else {
+            val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFFFF4E24.toInt()
+                style = Paint.Style.FILL
+            }
+            canvas.drawCircle(c, c, size * 0.09f, dotPaint)
+        }
+        val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFF4E24.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = size * 0.035f
+        }
+        canvas.drawCircle(c, c, c - ringPaint.strokeWidth / 2f, ringPaint)
+        return out
+    }
+
+    private fun playPauseBitmap(context: Context, playing: Boolean): Bitmap? {
+        return runCatching {
+            val density = context.resources.displayMetrics.density
+            val size = (48f * density * 3f).toInt().coerceAtLeast(144)
+            val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(out)
+            val c = size / 2f
+            val ringRadius = size * 0.44f
+            val ringWidth = size * 0.055f
+            val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0x4DFFF8EC.toInt()
+                style = Paint.Style.STROKE
+                strokeWidth = ringWidth
+                strokeCap = Paint.Cap.ROUND
+            }
+            canvas.drawCircle(c, c, ringRadius, trackPaint)
+            val sweepPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFFFF4E24.toInt()
+                style = Paint.Style.STROKE
+                strokeWidth = ringWidth
+                strokeCap = Paint.Cap.ROUND
+            }
+            canvas.drawArc(
+                RectF(c - ringRadius, c - ringRadius, c + ringRadius, c + ringRadius),
+                -90f, RING_SWEEP, false, sweepPaint,
+            )
+            val discPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFFFF4E24.toInt()
+                style = Paint.Style.FILL
+            }
+            canvas.drawCircle(c, c, size * 0.36f, discPaint)
+            val icon = ContextCompat.getDrawable(
+                context,
+                if (playing) R.drawable.widget_ic_pause else R.drawable.widget_ic_play,
+            ) ?: return@runCatching null
+            val half = size * 0.25f
+            icon.setBounds(
+                (c - half).toInt(), (c - half).toInt(),
+                (c + half).toInt(), (c + half).toInt(),
+            )
+            icon.draw(canvas)
+            out
+        }.getOrNull()
+    }
+
+    private fun eqBitmap(playing: Boolean): Bitmap {
+        val w = 120
+        val h = 42
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (playing) 0xFFFF4E24.toInt() else 0xFF8A8378.toInt()
+            style = Paint.Style.FILL
+        }
+        val heights = if (playing) {
+            intArrayOf(36, 18, 42, 24, 33)
+        } else {
+            intArrayOf(12, 12, 12, 12, 12)
+        }
+        val barW = 12f
+        val gap = 15f
+        for (i in heights.indices) {
+            val bh = heights[i].toFloat()
+            val left = i * (barW + gap)
+            canvas.drawRoundRect(
+                left, h - bh, left + barW, h.toFloat(),
+                3f, 3f, paint,
+            )
+        }
+        return out
+    }
 
     private fun openAppIntent(context: Context): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
