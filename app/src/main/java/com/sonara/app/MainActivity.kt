@@ -31,12 +31,6 @@ import com.sonara.app.data.YtmLinkResult
 import com.sonara.app.ui.SonaraApp
 import com.sonara.app.ui.showToast
 
-/**
- * Entry point SONARA — pola Widget Pet v2.2/v2.3:
- * laporan crash dibaca di onCreate SEBELUM setContent, ditampilkan
- * lewat AlertDialog polos (tanpa Compose) supaya laporan tetap
- * sampai walau setContent-lah yang crash.
- */
 class MainActivity : ComponentActivity() {
     private var pendingCrashReport: String? = null
     private var pendingHandlerMarker: String? = null
@@ -50,15 +44,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // v1.10.11/10.18: deep link Jam (sonara://jam/<KODE> atau
-        // https://moloqo.github.io/sonara/jam/<KODE>) — cold start.
-        // Kode disimpan di Application (StateFlow) dan dikonsumsi
-        // sekali oleh SonaraApp; aman dipanggil sebelum setContent.
         handleJamDeepLink(intent)
-        // v1.10.21: link YouTube Music (cold start) — lihat
-        // handleYtmLink; Jam ditangani di atas, host-nya berbeda.
         handleYtmLink(intent)
-        // LANGKAH PERTAMA: baca laporan + marker sebelum apa pun yang bisa crash.
         pendingCrashReport = runCatching { CrashReportStore.readLatest(this) }.getOrNull()
         pendingHandlerMarker = runCatching { CrashReportStore.readHandlerMarker(this) }.getOrNull()
 
@@ -68,8 +55,6 @@ class MainActivity : ComponentActivity() {
             ) {
                 notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
-            // Izin media lokal (MP3 di perangkat) — kalau ditolak, Pustaka
-            // → Musik Lokal tampil kosong, bukan crash.
             if (checkSelfPermission(Manifest.permission.READ_MEDIA_AUDIO) !=
                 PackageManager.PERMISSION_GRANTED
             ) {
@@ -90,14 +75,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /**
-     * Deep link Jam (v1.10.11 custom scheme; v1.10.18 App Link https):
-     * ACTION_VIEW + sonara://jam/<KODE> atau
-     * https://moloqo.github.io/sonara/jam/<KODE>.
-     * Kode sah → antre di Application untuk join sekali; URI Jam tapi
-     * kode tak sah → toast jujur, tanpa crash, tanpa join. Intent
-     * lain (launcher dsb.) diabaikan.
-     */
     private fun handleJamDeepLink(intent: Intent?) {
         if (intent?.action != Intent.ACTION_VIEW) return
         val raw = intent.dataString ?: return
@@ -110,14 +87,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /**
-     * Link YouTube Music (v1.10.21): ACTION_VIEW +
-     * https://music.youtube.com/watch?v=... atau https://youtu.be/...
-     * (intent filter TANPA autoVerify — chooser). videoId sah →
-     * antre di Application untuk resolve + putar sekali;
-     * playlist-only / tak sah → toast jujur, tanpa crash.
-     * Intent lain diabaikan.
-     */
     private fun handleYtmLink(intent: Intent?) {
         if (intent?.action != Intent.ACTION_VIEW) return
         val raw = intent.dataString ?: return
@@ -135,8 +104,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    // v1.10.11: warm start (singleTop) — ketuk link saat app sudah
-    // jalan masuk lewat sini, bukan onCreate baru.
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -152,10 +119,6 @@ class MainActivity : ComponentActivity() {
             val app = application as SonaraApplication
             var crashReport = pendingCrashReport
             if (crashReport != null) {
-                // Laporan sudah tampil lewat dialog; layar Compose hanya
-                // menampilkan app normal setelah dialog ditutup. Kalau
-                // user memilih "Lanjutkan" tanpa hapus, laporan tetap
-                // bisa dibuka dari Pengaturan → Laporan Crash.
                 SonaraApp(app = app, crashReport = null) {}
             } else {
                 SonaraApp(app = app, crashReport = null) {}
