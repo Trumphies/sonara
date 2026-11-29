@@ -31,23 +31,7 @@ import com.sonara.app.data.CustomThemePolicy
 import com.sonara.app.data.paletteFor
 import com.sonara.app.data.playDiscPair
 
-/**
- * Token tema v1.10.26 — SATU sumber kebenaran visual.
- *
- * Nilai WARNA hidup di [AppThemePalette] (data/AppTheme.kt, murni
- * Kotlin, diperiksa harness kontras); di sini hanya konversi ke
- * Compose + CompositionLocal. Nama-nama lama (PaperBg, InkBlack,
- * BurntOrange, ...) dipertahankan sebagai getter @Composable supaya
- * ~300 call site tidak berubah makna: getter = peran yang sama di
- * tema aktif. Pengecualian: peran yang dulu digabung dalam satu val
- * kini dipisah — lihat [ChromeBg]/[StageBg] (permukaan gelap),
- * [AccentFill] (isi tombol) dan [DetailAccent] (aksen di panggung
- * gelap). Warna dekorasi tetap (Genre*, Detail*, Wave*, SourceDot*)
- * TIDAK bertema — nilainya identitas artwork/panggung, bukan
- * struktur, dan didokumentasikan sebagai allowlist di BUILD doc.
- */
 
-/** Seluruh token visual satu varian tema (4 tema x 2 mode). */
 data class SonaraTokens(
     val background: Color,
     val surface: Color,
@@ -61,7 +45,6 @@ data class SonaraTokens(
     val accentSoft: Color,
     val accentOnDark: Color,
     val onAccent: Color,
-    /** Isi + ikon cakram play mini player (v1.0.1, dari [playDiscPair]). */
     val playDiscFill: Color,
     val playDiscTint: Color,
     val chrome: Color,
@@ -84,7 +67,6 @@ data class SonaraTokens(
     val cornerSheet: Dp,
     val cornerButton: Dp,
     val cornerMiniPlayer: Dp,
-    /** Radius cover detail (RASI = bundar 999; tema lain = radius poster). */
     val cornerDetailCover: Dp,
     val rowPaddingV: Dp,
     val rowMinHeight: Dp,
@@ -109,8 +91,6 @@ data class SonaraTokens(
     val uppercaseTitles: Boolean,
     val hardShadow: Boolean,
     val flowField: Boolean,
-    // --- Treatment v1.10.37 (RASI/PASAR/SENYAP) — dibaca composable
-    // treatment di UiCommon/SonaraApp; tema lama semuanya false.
     val orbitRing: Boolean,
     val dotGridBackground: Boolean,
     val constellationLines: Boolean,
@@ -131,8 +111,6 @@ data class SonaraTokens(
     val tintMs: Int,
     val waveAmpMs: Int,
     val themeId: AppThemeId,
-    // --- Klaster bawah SLIM v1.10.29 (dari AppThemePalette; total
-    // tumpukan 130dp — lihat BottomCluster di bawah).
     val clusterWaveHeight: Dp,
     val clusterPlayerHeight: Dp,
     val clusterPlayerCover: Dp,
@@ -157,47 +135,39 @@ data class SonaraTokens(
     val clusterJamChipIcon: Dp,
 )
 
-/** Plus Jakarta Sans: Regular (lama) + Bold (baru, v1.10.26). */
 val JakartaFontFamily: FontFamily = FontFamily(
     Font(R.font.plus_jakarta_sans_regular),
     Font(R.font.plus_jakarta_sans_bold, FontWeight.Bold),
 )
 
-/** Bricolage Grotesque ExtraBold — display Blok (OFL, instans statis). */
 val BricolageFontFamily: FontFamily = FontFamily(
     Font(R.font.bricolage_grotesque_extrabold, FontWeight.ExtraBold),
 )
 
-/** Archivo Bold — display GETAR (OFL, instans statis). */
 val ArchivoFontFamily: FontFamily = FontFamily(
     Font(R.font.archivo_bold, FontWeight.Bold),
 )
 
-/** JetBrains Mono — label mono GETAR (OFL, instans statis). */
 val JetBrainsMonoFontFamily: FontFamily = FontFamily(
     Font(R.font.jetbrains_mono_regular),
     Font(R.font.jetbrains_mono_bold, FontWeight.Bold),
 )
 
-/** Space Grotesk — display + body RASI (OFL, instans statis). */
 val SpaceGroteskFontFamily: FontFamily = FontFamily(
     Font(R.font.space_grotesk_regular),
     Font(R.font.space_grotesk_medium, FontWeight.Medium),
     Font(R.font.space_grotesk_bold, FontWeight.Bold),
 )
 
-/** Anton — display PASAR (OFL, satu bobot). */
 val AntonFontFamily: FontFamily = FontFamily(
     Font(R.font.anton_regular),
 )
 
-/** Fraunces — display SENYAP (OFL, instans statis opsz 144). */
 val FrauncesFontFamily: FontFamily = FontFamily(
     Font(R.font.fraunces_light, FontWeight.Light),
     Font(R.font.fraunces_black, FontWeight.Black),
 )
 
-/** Inter — body + label PASAR + SENYAP (OFL, instans statis). */
 val InterFontFamily: FontFamily = FontFamily(
     Font(R.font.inter_light, FontWeight.Light),
     Font(R.font.inter_regular),
@@ -205,7 +175,6 @@ val InterFontFamily: FontFamily = FontFamily(
     Font(R.font.inter_bold, FontWeight.Bold),
 )
 
-/** IBM Plex Mono — label koordinat RASI (OFL, instans statis). */
 val PlexMonoFontFamily: FontFamily = FontFamily(
     Font(R.font.ibm_plex_mono_regular),
     Font(R.font.ibm_plex_mono_bold, FontWeight.Bold),
@@ -337,7 +306,6 @@ val LocalSonaraTokens = compositionLocalOf {
     paletteFor(AppThemeId.ARUS, AppThemeMode.LIGHT).toTokens(AppThemeId.ARUS)
 }
 
-/** Akses token tema aktif dari composable mana pun. */
 val CurrentTokens: SonaraTokens
     @Composable
     get() = LocalSonaraTokens.current
@@ -346,17 +314,12 @@ val CurrentTokens: SonaraTokens
 fun SonaraTheme(
     theme: AppThemeId,
     mode: AppThemeMode,
-    /** v1.0.7: override aksen + radius kustom (null/mati = token dasar apa adanya). */
     customOverride: CustomThemeOverride? = null,
     content: @Composable () -> Unit,
 ) {
     val tokens = run {
         val basePalette = paletteFor(theme, mode)
         if (customOverride?.enabled == true) {
-            // Melapis DI ATAS palet dasar: struktur tema (font,
-            // border, treatment, gerak) tetap; hanya warna aksen +
-            // radius yang ditimpa, keduanya sudah dijamin lolos
-            // batang kontras oleh CustomThemePolicy.
             val resolved = CustomThemePolicy.resolve(basePalette, customOverride)
             val radiused = CustomThemePolicy.applyRadius(basePalette, customOverride.radius)
             radiused.copy(
@@ -370,11 +333,6 @@ fun SonaraTheme(
             basePalette.toTokens(theme)
         }
     }
-    // Tipografi bertema (v1.10.27): komponen Material3 (dialog,
-    // menu, sheet sistem, tombol M3) mengikuti font tema — display
-    // untuk headline/title, body untuk isi, mono untuk label.
-    // Text eksplisit di layar memakai token langsung (lihat
-    // SectionHeader/PosterCard/dll), bukan typography ini.
     val baseTypography = Typography()
     val typography = baseTypography.copy(
         displayLarge = baseTypography.displayLarge.copy(
@@ -463,92 +421,52 @@ fun SonaraTheme(
     }
 }
 
-/** Easing Compose untuk karakter gerak tema aktif. */
 fun themeEasing(tokens: SonaraTokens): Easing = when (tokens.motionEasing) {
     AppMotionEasing.FAST_OUT_SLOW_IN -> FastOutSlowInEasing
     AppMotionEasing.LINEAR_OUT_SLOW_IN -> LinearOutSlowInEasing
     AppMotionEasing.LINEAR -> LinearEasing
-    // PASAR: pop kenyal prototype (cubic-bezier .34,1.8,.64,1).
     AppMotionEasing.OVERSHOOT -> androidx.compose.animation.core.CubicBezierEasing(0.34f, 1.8f, 0.64f, 1f)
 }
 
-/**
- * Casing judul display sesuai tema: Blok memakai kapital semua
- * (prototype arah 03, h2 uppercase); tema lain apa adanya. Hanya
- * untuk judul DISPLAY/seksi — judul lagu dan nama orang tidak
- * pernah diubah casing-nya.
- */
 fun displayCased(text: String, tokens: SonaraTokens): String =
     if (tokens.uppercaseTitles) text.uppercase() else text
 
-/**
- * Sistem desain SONARA v1.7 — rebuild TOTAL dari 7 screenshot
- * ground truth prototype (user: v1.6 "masih gak mirip prototype").
- *
- * Semua nilai di bawah DIUKUR dari screenshot 907×2048 (skala
- * ≈2,13 px/dp), bukan dari ringkasan spec lama. Yang bertentangan
- * dengan DESIGN-SPEC.md §5 (lama) dikalahkan screenshot.
- *
- * Palet prototype: kertas #FFF9ED, segmen #F2E7D3, hitam pekat
- * #1B1813, gold poster #E8BA0F, oranye bakar #FF4E24, teks
- * sekunder coklat-abu. Font display = SansSerif Black (900);
- * font proprietary TIDAK dibundel.
- * Label mono = Monospace kapital, letter-spacing lebar.
- */
 
-/** Kertas — background utama (sampling piksel screenshot). Bertema v1.10.26. */
 val PaperBg: Color
     @Composable get() = LocalSonaraTokens.current.background
 
-/** Permukaan kartu di atas kertas — putih hangat. Bertema v1.10.26. */
 val PaperSurface: Color
     @Composable get() = LocalSonaraTokens.current.surface
 
-/** Container segmen (pill besar di bawah poster). Bertema v1.10.26. */
 val SegmentBg: Color
     @Composable get() = LocalSonaraTokens.current.surfaceVariant
 
-/** Permukaan sekunder lama — dipertahankan sebagai alias. */
 val PaperSurfaceVariant: Color
     @Composable get() = LocalSonaraTokens.current.surfaceVariant
 
-/** Hitam pekat — PERAN TEKS v1.10.26 (dulu juga dipakai sebagai
- *  permukaan gelap; permukaan gelap kini [ChromeBg]/[StageBg]).
- *  Dipakai untuk teks/ikon/border kuat di atas permukaan terang. */
 val InkBlack: Color
     @Composable get() = LocalSonaraTokens.current.text
 
-/** Tinta — teks primer di atas kertas. */
 val Ink: Color
     @Composable get() = LocalSonaraTokens.current.text
 
-/** Tinta redup — teks sekunder coklat-abu (sampling piksel). */
 val InkMuted: Color
     @Composable get() = LocalSonaraTokens.current.textMuted
 
-/** Garis tepi hangat — border kartu/field/kapsul + divider. */
 val PaperOutline: Color
     @Composable get() = LocalSonaraTokens.current.outline
 
-/** Gold poster / placeholder artwork — TETAP (dekorasi, bukan struktur).
- *  Latar kartu poster saat tanpa artwork memakai [PosterFallback]. */
 val PosterGold = Color(0xFFE8BA0F)
 
-/** Latar kartu poster saat tanpa artwork — bertema (tiap varian
- *  cukup gelap/kontras untuk judul putih di atasnya). */
 val PosterFallback: Color
     @Composable get() = LocalSonaraTokens.current.posterFallback
 
-/** Gold avatar "T" di header Beranda. Bertema v1.10.26. */
 val AvatarGold: Color
     @Composable get() = LocalSonaraTokens.current.avatar
 
-/** Huruf/ikon di atas lingkaran avatar. Selalu tinta gelap. */
 val OnAvatar: Color
     @Composable get() = LocalSonaraTokens.current.onAvatar
 
-/** Aksen utama — PERAN TEKS v1.10.26 (link, label aktif, ikon).
- *  Isi tombol/pill memakai [AccentFill]. */
 val BurntOrange: Color
     @Composable get() = LocalSonaraTokens.current.accent
 val BurntOrangeDark: Color
@@ -556,73 +474,51 @@ val BurntOrangeDark: Color
 val BurntOrangeSoft: Color
     @Composable get() = LocalSonaraTokens.current.accentSoft
 
-/** Aksen peran ISI — latar tombol, pill aktif, indikator. */
 val AccentFill: Color
     @Composable get() = LocalSonaraTokens.current.accentFill
 
-/** Teks/ikon di atas [AccentFill]. */
 val OnAccent: Color
     @Composable get() = LocalSonaraTokens.current.onAccent
 
-/** Aksen di atas panggung GELAP (layar detail) — nilai aksen mode
- *  gelap tema itu di kedua mode, karena panggung selalu gelap. */
 val DetailAccent: Color
     @Composable get() = LocalSonaraTokens.current.accentOnDark
 
-/** Chrome mengambang yang MEMBALIK antar mode (pill nav aktif, chip
- *  terpilih). Isinya memakai [OnChrome]. */
 val ChromeBg: Color
     @Composable get() = LocalSonaraTokens.current.chrome
 val OnChrome: Color
     @Composable get() = LocalSonaraTokens.current.onChrome
 
-/** Permukaan gelap yang TETAP gelap di semua varian (kapsul mini
- *  player, strip Jam, kartu panggung). Isinya teks putih tetap. */
 val StageBg: Color
     @Composable get() = LocalSonaraTokens.current.stage
 
-/** Warna error teks/ikon — bertema (merah terang di mode gelap). */
 val ThemeError: Color
     @Composable get() = LocalSonaraTokens.current.error
 
-/** Hitam pekat TETAP — elemen grafis dekoratif (vinyl, gradien
- *  tile) yang memang harus hitam di semua tema. */
 val InkFixed = Color(0xFF1B1813)
 
-/** Kertas TETAP — pasangan [InkFixed] untuk gradien dekoratif. */
 val PaperFixed = Color(0xFFFFF9ED)
 
-/** Garis Arus poster — anyaman hijau + krem (screenshot poster). */
 val WaveGreen = Color(0xFF1FA34F)
 val WaveCream = Color(0xFFF5E9C8)
 
-/** Hijau muda — pasangan merah untuk gelombang Garis Arus tanpa artwork (v1.10.6). */
 val WaveLightGreen = Color(0xFF7ED957)
 
-/** Merah YTM (dipakai titik sumber detail + default gelombang lama). */
 val WaveRed = Color(0xFFFF0000)
 
-/** Garis Arus strip layar terang — gelombang tan redup. */
 val WaveStripTrack = Color(0xFFDCCFB2)
 val WaveStripProgress = Color(0xFF8A8378)
 
-/** Gelombang progress detail — abu-abu (screenshot detail). */
 val WaveDetailTrack = Color(0xFF6F6862)
 val WaveDetailProgress = Color(0xFF8B8683)
 
-/** Titik kecil di label sumber. */
 val SourceDotYtm = Color(0xFFFF0000)
 val SourceDotLocal = Color(0xFF8E8E9C)
 
-/** Warna kartu genre / koleksi (sampling piksel screenshot). */
 val GenrePop = Color(0xFFFF4E24)
 val GenreIndie = Color(0xFF0E7C7B)
 val GenreGalau = Color(0xFF7A50D0)
 val GenreRock = Color(0xFF1A1613)
 val GenrePodcast = Color(0xFF2E6B4F)
-// v1.10.7: warna fallback tile kategori Browse tambahan — berbeda
-// hue satu sama lain dan dari 5 warna di atas (artwork asli YTM
-// menutupi sebagian besar tile; warna hanya fallback).
 val GenreDangdut = Color(0xFFD81B60)
 val GenreKPop = Color(0xFF1E88E5)
 val GenreHipHop = Color(0xFFFFB300)
@@ -635,20 +531,16 @@ val CardOffline = Color(0xFF147C7B)
 val CardLikedDeco = Color(0xFFFF8C71)
 val CardSlate = Color(0xFF445879)
 
-/** Latar detail lagu — gelap, diwarnai dari artwork (fallback netral). */
 val DetailBgFallback = Color(0xFF241407)
 val DetailTextPrimary = Color(0xFFFFFFFF)
 val DetailTextSecondary = Color(0xFFD8C9B8)
 
-/** Panel header mini (tab LYRICS/RELATED) / kartu lirik / panel related. */
 val DetailMiniHeaderBg = Color(0xFF473706)
 val DetailLyricsCardBg = Color(0xFF3D3119)
 val DetailRelatedPanelBg = Color(0xFF403517)
 
-/** Rect mode Video 16:9. */
 val VideoRectBg = Color(0xFF7F6609)
 
-/** Spacing — skala ARUS. */
 object Spacing {
     val xs = 4.dp
     val sm = 8.dp
@@ -660,9 +552,6 @@ object Spacing {
     val x20 = 20.dp
 }
 
-/** Corner radius — bertema v1.10.27 (bentuk tiap tema BERBEDA:
- *  ARUS lembut 16/28, Senja tajam 10/16, Blok nyaris-kotak 6/8,
- *  GETAR minimal 12/10 — lihat tabel token AppTheme.kt). */
 object Corners {
     val small: Dp
         @Composable get() = LocalSonaraTokens.current.cornerSmall
@@ -692,11 +581,6 @@ object Corners {
         @Composable get() = LocalSonaraTokens.current.cornerDetailCover
 }
 
-/**
- * Densitas per tema (v1.10.27) — padding/gap/tinggi baris yang
- * membuat tiap tema terasa berbeda kepadatannya: Senja rapat,
- * Blok lapang + chunky, GETAR whitespace lega, ARUS seperti semula.
- */
 object Density {
     val rowPaddingV: Dp
         @Composable get() = LocalSonaraTokens.current.rowPaddingV
@@ -714,13 +598,6 @@ object Density {
         @Composable get() = LocalSonaraTokens.current.headerPaddingV
 }
 
-/**
- * Klaster bawah SLIM v1.10.29 — ukuran wave + mini player +
- * navigasi + chip Jam dari token tema aktif (identik di ke-8
- * varian; total tumpukan 130dp: 6 + 54 + 6 + 56 + 8). Dipakai
- * HANYA oleh bottomBar/MiniPlayer/CapsuleNav/JamStatusChip —
- * tinggi klaster tidak boleh di-hardcode di composable.
- */
 object BottomCluster {
     val waveHeight: Dp
         @Composable get() = LocalSonaraTokens.current.clusterWaveHeight
@@ -768,81 +645,52 @@ object BottomCluster {
         @Composable get() = LocalSonaraTokens.current.clusterJamChipIcon
 }
 
-/** Ukuran komponen — diukur dari screenshot (907×2048, ÷2,13). */
 object Sizes {
-    val rowCover = 54.dp        // cover baris daftar (52–56dp)
-    val rowMinHeight = 72.dp    // tinggi baris lagu
+    val rowCover = 54.dp        
+    val rowMinHeight = 72.dp    
     val shelfCover = 160.dp
     val shelfPeek = 24.dp
-    // Ukuran klaster bawah (mini player/nav) v1.10.29 pindah ke
-    // token tema [BottomCluster] — jangan tambah konstanta di sini.
-    val playButton = 72.dp      // tombol play bundar PUTIH di detail lagu
+    val playButton = 72.dp      
     val playButtonIcon = 36.dp
     val skipButton = 56.dp
     val skipIcon = 32.dp
     val controlButton = 48.dp
     val controlIcon = 24.dp
-    // v1.10.7: 256dp (dulu 320dp) — artwork detail dikecilkan
-    // ~20% supaya baris tab + awal isi tab muat dalam satu layar
-    // tanpa scroll halaman (anggaran tinggi §BUILD-v1.10.7).
-    // Mode Video 1:1 TIDAK memakai konstanta ini (tetap selebar
-    // layar) dan landscape tetap 240dp (lihat NowPlayingScreen).
     val nowPlayingCover = 256.dp
     val playlistCover = 56.dp
-    val segmentHeight = 64.dp   // segmen filter sumber (screenshot)
+    val segmentHeight = 64.dp   
     val segmentPillHeight = 48.dp
-    val posterHeight = 204.dp   // Kartu Poster Beranda (screenshot)
+    val posterHeight = 204.dp   
     val posterPlayButton = 64.dp
 }
 
-/**
- * Hierarki tipografi v1.7 — judul Black (900), leading rapat;
- * label mono kapital letter-spacing lebar.
- */
 object Type {
     val greeting = 32.sp
     val screenTitle = 24.sp
-    val sectionTitle = 30.sp    // "Lagi ramai" / "Terakhir diputar"
-    val posterTitle = 42.sp     // judul di Kartu Poster
-    val trackTitle = 17.sp      // judul lagu di baris (Bold)
-    val trackTitleLarge = 36.sp // judul lagu di detail (Black)
+    val sectionTitle = 30.sp    
+    val posterTitle = 42.sp     
+    val trackTitle = 17.sp      
+    val trackTitleLarge = 36.sp 
     val artist = 14.sp
     val artistLarge = 16.sp
-    val sourceLabel = 11.sp     // label mono mungil (caption baris)
+    val sourceLabel = 11.sp     
     val body = 14.sp
     val caption = 12.sp
-    val lyricActive = 28.sp     // lirik aktif (screenshot LYRICS)
-    val lyricInactive = 22.sp   // lirik non-aktif
-    // Label navigasi v1.10.29 pindah ke token tema [BottomCluster].
-    val headline = 38.sp        // headline editorial Cari / Koleksi
+    val lyricActive = 28.sp     
+    val lyricInactive = 22.sp   
+    val headline = 38.sp        
 }
 
-/** Letter-spacing label mono (0,12em ≈ 1,3sp pada 11sp). */
 val MonoLetterSpacing = 1.3.sp
 
-/** Font mono untuk label kapital. */
 val MonoFont: FontFamily = FontFamily.Monospace
 
-/**
- * Font lirik (v1.10.18, polish tipografi): Plus Jakarta Sans Regular
- * — SATU family open-license (SIL OFL 1.1, google/fonts), instans
- * statis wght=400 dari variable font resmi, dipakai HANYA untuk
- * baris lirik. Bila resource font gagal dimuat, Compose jatuh ke
- * FontFamily.Default secara otomatis (tidak ada crash). Ukuran /
- * lineHeight lirik TIDAK berubah (22sp/28sp seragam, keputusan
- * 10.6) — yang berubah hanya bentuk huruf + letterSpacing + animasi
- * warna; baris aktif tetap dibedakan lewat warna/opacity + aksen
- * non-layout saja.
- */
 val LyricsFontFamily: FontFamily = FontFamily(
     androidx.compose.ui.text.font.Font(
         com.sonara.app.R.font.plus_jakarta_sans_regular,
     ),
 )
 
-/**
- * Token GERAKAN + RESPONS SENTUH (dipertahankan dari v1.5/v1.6).
- */
 object Motion {
     const val fastMs = 150
     const val mediumMs = 300
@@ -852,7 +700,6 @@ object Motion {
     const val waveFlowMs = 2500
 }
 
-/** Warna titik kecil di label sumber. */
 fun sourceDot(source: com.sonara.app.data.Source): Color = when (source) {
     com.sonara.app.data.Source.YOUTUBE_MUSIC -> SourceDotYtm
     com.sonara.app.data.Source.LOCAL -> SourceDotLocal
