@@ -315,7 +315,7 @@ echo "== aapt2 link =="
   "${R_FLAGS[@]}" \
   --auto-add-overlay \
   --min-sdk-version 26 --target-sdk-version 34 \
-  --version-code 9 --version-name 1.0.8 \
+  --version-code 9 --version-name 1.2 \
   --java "$W/gen"
 ls -la "$W/app.ap_" "$W/gen/com/sonara/app/R.java"
 
