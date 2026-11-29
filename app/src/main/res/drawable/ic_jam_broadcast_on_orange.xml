@@ -4,9 +4,6 @@
     android:height="48dp"
     android:viewportWidth="48"
     android:viewportHeight="48">
-    <!-- SONARA v1.10.18 — mark Jam "broadcast" di atas PILL ORANYE
-         (varian pill; geometri sama persis dengan
-         ic_jam_broadcast_light.xml, semua elemen kertas #FFF8EC). -->
     <path
         android:fillColor="#FFF8EC"
         android:pathData="M24,19.4a4.6,4.6 0 1,0 0,9.2a4.6,4.6 0 1,0 0,-9.2" />
