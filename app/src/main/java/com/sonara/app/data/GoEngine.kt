@@ -4,27 +4,11 @@ import mobileapi.Mobileapi
 import org.json.JSONArray
 import org.json.JSONObject
 
-/**
- * Jembatan ke mesin Go asli MixMusic (fzn0x/mixmusic, MIT) yang di-bind
- * lewat gomobile menjadi libgojni.so + mobileapi.Mobileapi.
- *
- * Yang dipakai di sini: search YouTube Music (signed-out) dan stream
- * langsung (visionOS player, Opus 251) — kode yang sama persis
- * dengan yang jalan di MixMusic desktop, bukan tiruan Kotlin-nya.
- * Semua panggilan sinkron (network) — panggil dari background
- * thread, sama seperti YoutubeMusicApi.
- *
- * Kalau library Go gagal dimuat (.so hilang / ABI tidak cocok),
- * [isAvailable] jadi false dan pemanggil HARUS jatuh kembali ke
- * implementasi Kotlin di YoutubeMusicApi. Aplikasi tidak boleh jadi
- * lebih buruk dari v1.1 hanya karena mesin Go-nya tidak ada.
- */
 object GoEngine {
 
     @Volatile
     private var available: Boolean? = null
 
-    /** True kalau libgojni.so berhasil dimuat dan Init menjawab ok. */
     fun isAvailable(): Boolean {
         available?.let { return it }
         val ok = try {
@@ -81,7 +65,6 @@ object GoEngine {
         )
     }
 
-    /** Cari lagu di YouTube Music lewat mesin Go (signed-out). */
     fun searchYtm(query: String): Result<List<YoutubeMusicApi.YtmResult>> {
         if (!isAvailable()) return fail("Go engine unavailable")
         return try {
@@ -98,7 +81,139 @@ object GoEngine {
         }
     }
 
-    /** Ambil stream audio langsung lewat mesin Go (visionOS player). */
+    fun searchAllYtm(query: String): Result<List<YoutubeMusicApi.YtmResult>> {
+        if (!isAvailable()) return fail("Go engine unavailable")
+        return try {
+            val root = JSONObject(Mobileapi.searchAllYTM(query))
+            errorOf(root)?.let { return fail("YouTube Music (Go engine): $it") }
+            val res = root.optJSONObject("results") ?: return Result.success(emptyList())
+            val out = ArrayList<YoutubeMusicApi.YtmResult>()
+            parseGoTracks(res.optJSONArray("tracks"), isVideo = false)?.let { out += it }
+            parseGoTracks(res.optJSONArray("videos"), isVideo = true)?.let { out += it }
+            parseGoAlbums(res.optJSONArray("albums"))?.let { out += it }
+            parseGoArtists(res.optJSONArray("artists"))?.let { out += it }
+            parseGoPlaylists(res.optJSONArray("playlists"))?.let { out += it }
+            Result.success(out)
+        } catch (e: Exception) {
+            fail("YouTube Music search (Go engine) failed: ${e.message ?: "unknown error"}")
+        }
+    }
+
+    private fun parseGoTracks(
+        arr: JSONArray?,
+        isVideo: Boolean,
+    ): List<YoutubeMusicApi.YtmResult>? {
+        if (arr == null) return null
+        val out = ArrayList<YoutubeMusicApi.YtmResult>()
+        for (i in 0 until arr.length()) {
+            val track = arr.optJSONObject(i) ?: continue
+            val rawId = track.optString("id", "")
+            if (rawId.isBlank()) continue
+            val videoId = rawId.removePrefix("yt:")
+            val artistNames = parseArtists(track)
+            var artistBrowseId: String? = null
+            val artistsArr = track.optJSONArray("artists")
+            if (artistsArr != null && artistsArr.length() > 0) {
+                artistBrowseId = artistsArr.optJSONObject(0)?.optString("id", "")
+                    ?.removePrefix("yt:")?.takeIf { it.startsWith("UC") }
+            }
+            out += YoutubeMusicApi.YtmResult(
+                videoId = videoId,
+                title = track.optString("title", ""),
+                artist = artistNames,
+                durationMs = track.optLong("durationMs", 0L),
+                isSong = !isVideo && !track.optBoolean("video", false),
+                explicit = track.optBoolean("explicit", false),
+                imageUrl = parseImage(track),
+                artistBrowseId = artistBrowseId,
+                playCount = track.optLong("plays", 0L),
+                countKind = if (track.has("plays")) "plays" else "",
+            )
+        }
+        return out
+    }
+
+    private fun parseGoAlbums(arr: JSONArray?): List<YoutubeMusicApi.YtmResult>? {
+        if (arr == null) return null
+        val out = ArrayList<YoutubeMusicApi.YtmResult>()
+        for (i in 0 until arr.length()) {
+            val album = arr.optJSONObject(i) ?: continue
+            val browseId = album.optString("id", "").removePrefix("yt:")
+            if (browseId.isBlank() || !browseId.startsWith("MPRE")) continue
+            val kindLabel = when (album.optString("kind", "")) {
+                "single" -> "Single"
+                "ep" -> "EP"
+                else -> "Album"
+            }
+            val year = album.optString("year", "")
+            val line = listOf(kindLabel, parseArtists(album), year)
+                .filter { it.isNotBlank() }.joinToString(" • ")
+            out += YoutubeMusicApi.YtmResult(
+                videoId = "",
+                title = album.optString("title", ""),
+                artist = line,
+                durationMs = 0L,
+                isSong = false,
+                explicit = album.optBoolean("explicit", false),
+                imageUrl = parseImage(album),
+                year = year.toIntOrNull() ?: 0,
+                kind = "album",
+                browseId = browseId,
+            )
+        }
+        return out
+    }
+
+    private fun parseGoArtists(arr: JSONArray?): List<YoutubeMusicApi.YtmResult>? {
+        if (arr == null) return null
+        val out = ArrayList<YoutubeMusicApi.YtmResult>()
+        for (i in 0 until arr.length()) {
+            val artist = arr.optJSONObject(i) ?: continue
+            val browseId = artist.optString("id", "").removePrefix("yt:")
+            if (browseId.isBlank() || !browseId.startsWith("UC")) continue
+            val subtitle = artist.optString("subtitle", "")
+            out += YoutubeMusicApi.YtmResult(
+                videoId = "",
+                title = artist.optString("name", ""),
+                artist = if (subtitle.isNotBlank()) "Artist • $subtitle" else "Artist",
+                durationMs = 0L,
+                isSong = false,
+                explicit = false,
+                imageUrl = parseImage(artist),
+                artistBrowseId = browseId,
+                kind = "artist",
+                browseId = browseId,
+            )
+        }
+        return out
+    }
+
+    private fun parseGoPlaylists(arr: JSONArray?): List<YoutubeMusicApi.YtmResult>? {
+        if (arr == null) return null
+        val out = ArrayList<YoutubeMusicApi.YtmResult>()
+        for (i in 0 until arr.length()) {
+            val playlist = arr.optJSONObject(i) ?: continue
+            val playlistId = playlist.optString("id", "").removePrefix("yt:")
+            if (playlistId.isBlank() || !playlistId.startsWith("PL")) continue
+            val browseId = "VL$playlistId"
+            val owner = playlist.optString("owner", "")
+            out += YoutubeMusicApi.YtmResult(
+                videoId = "",
+                title = playlist.optString("title", ""),
+                artist = if (owner.isNotBlank()) "Playlist • $owner" else "Playlist",
+                durationMs = 0L,
+                isSong = false,
+                explicit = false,
+                imageUrl = parseImage(playlist),
+                playCount = playlist.optLong("views", 0L),
+                countKind = if (playlist.has("views")) "views" else "",
+                kind = "playlist",
+                browseId = browseId,
+            )
+        }
+        return out
+    }
+
     fun resolveStream(videoId: String): Result<YoutubeMusicApi.YtmStream> {
         if (!isAvailable()) return fail("Go engine unavailable")
         return try {

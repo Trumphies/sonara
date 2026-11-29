@@ -18,22 +18,6 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.ConcurrentHashMap
 
-/**
- * Manajer unduhan (v1.0.6): progres, jeda/lanjut (HTTP Range),
- * coba lagi, dan hapus — dengan state yang bisa diamati UI.
- *
- * Satu-satunya pemilik pekerjaan unduhan: TrackSheet (tombol
- * Download) dan tampilan Offline di Koleksi berbagi state ini, jadi
- * progres terlihat di kedua tempat. Format file final TIDAK berubah
- * (lihat Downloads.kt): filesDir/downloads/<videoId>.webm + metadata
- * prefs "downloads". Berkas parsial <videoId>.part di direktori yang
- * sama; jeda/lanjut memakai Range dari ukuran .part.
- *
- * State tugas dipersist di prefs "download_tasks_v1" (lihat
- * LocalStore): DOWNLOADING yang tersisa saat aplikasi mati dibaca
- * ulang sebagai PAUSED (berkas .part tetap, bisa dilanjutkan).
- * Tugas tidak pernah disinkron ke cloud.
- */
 object DownloadManager {
     private val _tasks = MutableStateFlow<List<DownloadTasks.DownloadTask>>(emptyList())
     val tasks: StateFlow<List<DownloadTasks.DownloadTask>> = _tasks.asStateFlow()
@@ -47,7 +31,6 @@ object DownloadManager {
     @Volatile
     private var loaded = false
 
-    /** Muat tugas tersimpan (sekali per proses); DOWNLOADING lama -> PAUSED. */
     fun ensureLoaded(context: Context) {
         if (loaded) return
         synchronized(this) {
@@ -98,7 +81,6 @@ object DownloadManager {
         }
     }
 
-    /** Mulai unduhan untuk satu track (atau lanjutkan tugas yang dijeda). */
     fun start(context: Context, track: Track) {
         val appContext = context.applicationContext
         ensureLoaded(appContext)
@@ -141,7 +123,6 @@ object DownloadManager {
         }
     }
 
-    /** Lanjutkan tugas yang dijeda/gagal dari metadata tersimpan. */
     fun resume(context: Context, videoId: String) {
         val appContext = context.applicationContext
         ensureLoaded(appContext)
@@ -154,7 +135,6 @@ object DownloadManager {
         }
     }
 
-    /** Coba lagi dari nol: berkas .part dibuang, unduhan diulang penuh. */
     fun retry(context: Context, videoId: String) {
         val appContext = context.applicationContext
         ensureLoaded(appContext)
@@ -175,7 +155,6 @@ object DownloadManager {
         }
     }
 
-    /** Jeda: panggilan jaringan dibatalkan, .part dipertahankan. */
     fun pause(context: Context, videoId: String) {
         ensureLoaded(context.applicationContext)
         if (!isActive(videoId)) return
@@ -184,7 +163,6 @@ object DownloadManager {
         jobs.remove(videoId)?.cancel()
     }
 
-    /** Hapus tugas: batalkan bila aktif, buang .part (+ .webm bila selesai). */
     fun delete(context: Context, videoId: String) {        val appContext = context.applicationContext
         ensureLoaded(appContext)
         pauseRequested.remove(videoId)
@@ -200,11 +178,6 @@ object DownloadManager {
         }
     }
 
-    /**
-     * Lupakan catatan tugas saja (tanpa operasi file/batal): dipakai
-     * saat berkas dihapus lewat jalur lain (baris Delete tampilan
-     * Offline). Tidak menyentuh tugas yang sedang aktif.
-     */
     fun forget(context: Context, videoId: String) {
         val appContext = context.applicationContext
         ensureLoaded(appContext)
@@ -212,12 +185,6 @@ object DownloadManager {
         removeTask(appContext, videoId)
     }
 
-    /**
-     * Hentikan semua unduhan + hapus semua catatan tugas + buang
-     * berkas .part. Berkas .webm TIDAK disentuh (pemanggil yang
-     * menghapus unduhan — mis. "Delete all downloads" di Settings —
-     * mengurusnya sendiri).
-     */
     fun resetAll(context: Context) {
         val appContext = context.applicationContext
         ensureLoaded(appContext)
@@ -236,12 +203,6 @@ object DownloadManager {
         }
     }
 
-    /**
-     * Auto-download: lagu yang baru ditambahkan ke playlist yang
-     * sakelarnya menyala diunduh diam-diam. Mengembalikan jumlah yang
-     * benar-benar mulai diunduh (lagu yang sudah terunduh / sedang
-     * diunduh dilewati). Lokal saja, default mati.
-     */
     fun maybeAutoDownload(
         context: Context,
         store: LocalStore,
@@ -332,8 +293,6 @@ object DownloadManager {
                                     ),
                                     persist = false,
                                 )
-                                // Persist berkala supaya jeda aplikasi
-                                // di tengah unduhan tetap bisa lanjut.
                                 if (now - (lastPersistAtMs[videoId] ?: 0L) >= 2000) {
                                     lastPersistAtMs[videoId] = now
                                     persistTasks(context)
@@ -345,7 +304,6 @@ object DownloadManager {
             } finally {
                 runCatching { response.close() }
             }
-            // Selesai: .part -> .webm + catat metadata (format lama).
             val finalDuration = if (stream.durationMs > 0) stream.durationMs else durationMs
             if (targetFile.exists()) runCatching { targetFile.delete() }
             val renamed = runCatching { partFile.renameTo(targetFile) }.getOrDefault(false)
@@ -409,9 +367,6 @@ object DownloadManager {
         val builder = okhttp3.Request.Builder().url(url).get()
         if (offset > 0) builder.header("Range", "bytes=$offset-")
         val call = http.newCall(builder.build())
-        // Dilacak agar pause() bisa membatalkan panggilan yang sedang
-        // berjalan (execute() memblokir thread IO; cancel job saja
-        // tidak menghentikannya).
         calls[videoId] = call
         return call.execute()
     }

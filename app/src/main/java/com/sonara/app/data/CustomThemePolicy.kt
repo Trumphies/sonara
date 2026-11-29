@@ -2,18 +2,6 @@ package com.sonara.app.data
 
 import org.json.JSONObject
 
-/**
- * Tema kustom v1.0.7 — murni Kotlin, melapis DI ATAS tabel token
- * [AppThemePalette] yang sudah ada (file itu TIDAK diubah).
- *
- * Pengguna memilih dari pilihan TERBATAS: 8 aksen + 3 skala radius.
- * Setiap kombinasi yang disimpan DIJAMIN lolos batang kontras yang
- * sama dengan audit 10.32/10.39 (teks 4.5:1): aksen peran teks vs
- * background, dan tinta vs isi aksen. Bila aksen pilihan tidak
- * lolos, warnanya digelapkan/dicerakan bertahap sampai lolos —
- * tidak pernah disimpan apa adanya bila gagal. Struktur tema
- * (font, border, treatment, gerak) tetap milik tema dasar.
- */
 enum class CustomRadius {
     SHARP,
     BALANCED,
@@ -30,7 +18,6 @@ data class CustomThemeOverride(
     }
 }
 
-/** Warna hasil resolve: siap dipakai menimpa field palet dasar. */
 data class ResolvedCustomTheme(
     val accent: Long,
     val accentFill: Long,
@@ -40,16 +27,15 @@ data class ResolvedCustomTheme(
 )
 
 object CustomThemePolicy {
-    /** 8 aksen pilihan — semuanya opaque; resolve menjamin kontrasnya. */
     val ACCENT_SWATCHES: List<Long> = listOf(
-        0xFFFF4E24L, // Burnt orange (ARUS)
-        0xFF7C3AEDL, // Violet
-        0xFF0F766EL, // Teal
-        0xFF1D4ED8L, // Blue
-        0xFFE11D48L, // Rose
-        0xFFB45309L, // Amber
-        0xFF15803DL, // Green
-        0xFFBE185DL, // Pink
+        0xFFFF4E24L, 
+        0xFF7C3AEDL, 
+        0xFF0F766EL, 
+        0xFF1D4ED8L, 
+        0xFFE11D48L, 
+        0xFFB45309L, 
+        0xFF15803DL, 
+        0xFFBE185DL, 
     )
 
     private const val MIN_TEXT_RATIO = 4.5
@@ -75,11 +61,6 @@ object CustomThemePolicy {
         return rgb(mix(red(fg), red(bg)), mix(green(fg), green(bg)), mix(blue(fg), blue(bg)))
     }
 
-    /**
-     * Geser [color] sampai kontrasnya vs [background] >= [minRatio],
-     * mencoba menggelapkan DAN mencerahkan, mengambil yang paling
-     * sedikit berubah. Gagal total -> null (pemanggil memakai fallback).
-     */
     private fun adjustForContrast(color: Long, background: Long, minRatio: Double): Long? {
         if (contrastRatio(color, background) >= minRatio) return color
         var dark: Long? = null
@@ -100,8 +81,6 @@ object CustomThemePolicy {
                 break
             }
         }
-        // Pilih yang perubahannya paling kecil (diukur dari selisih
-        // luminans); seri -> gelap (lebih lazim untuk aksen teks).
         return when {
             dark != null && light != null -> {
                 val baseLum = relativeLuminance(color)
@@ -114,7 +93,6 @@ object CustomThemePolicy {
         }
     }
 
-    /** Tinta di atas isi aksen: hitam/putih, mana yang kontrasnya lolos. */
     private fun deriveOnAccent(fill: Long): Long {
         val darkInk = 0xFF1B1813L
         val lightInk = 0xFFFFFFFFL
@@ -123,11 +101,9 @@ object CustomThemePolicy {
         return if (darkRatio >= lightRatio) darkInk else lightInk
     }
 
-    /** Resolve override terhadap palet dasar; tidak pernah melanggar batang. */
     fun resolve(base: AppThemePalette, override: CustomThemeOverride): ResolvedCustomTheme {
         val adjusted = adjustForContrast(override.accent, base.background, MIN_TEXT_RATIO)
         if (adjusted == null) {
-            // Fallback total: pasangan aksen tema dasar (sudah diaudit).
             return ResolvedCustomTheme(
                 accent = base.accent,
                 accentFill = base.accentFill,
@@ -137,9 +113,6 @@ object CustomThemePolicy {
             )
         }
         val onAccent = deriveOnAccent(adjusted)
-        // deriveOnAccent selalu punya pemenang >= ~4.58 (bukti:
-        // maks(kontras vs hitam, vs putih) minimum di L~=0.18);
-        // bila entah bagaimana gagal, fallback ke pasangan dasar.
         if (contrastRatio(onAccent, adjusted) < MIN_TEXT_RATIO) {
             return ResolvedCustomTheme(
                 accent = base.accent,
@@ -158,12 +131,9 @@ object CustomThemePolicy {
         )
     }
 
-    /** Skala radius di atas field sudut palet dasar. */
     fun applyRadius(base: AppThemePalette, radius: CustomRadius): AppThemePalette {
         if (radius == CustomRadius.BALANCED) return base
         fun sharp(v: Int): Int = if (v >= 999) 8 else minOf(v, 6)
-        // ROUND tidak pernah mengecilkan sudut dasar: radius di bawah
-        // 28 naik ke 28, di atasnya tetap (pill >= 999 tetap pill).
         fun round(v: Int): Int = if (v >= 999) 999 else maxOf(v, 28)
         fun map(v: Int): Int = when (radius) {
             CustomRadius.SHARP -> sharp(v)
@@ -175,8 +145,6 @@ object CustomThemePolicy {
             cornerMedium = map(base.cornerMedium),
             cornerLarge = map(base.cornerLarge),
             cornerPoster = map(base.cornerPoster),
-            // ROUND: bentuk pill SELALU penuh (999) walau tema dasarnya
-            // pill-nya hanya 28 (mis. ARUS Light); SHARP/BALANCED ikut map.
             cornerPill = if (radius == CustomRadius.ROUND) 999 else map(base.cornerPill),
             cornerRowCover = map(base.cornerRowCover),
             cornerCard = map(base.cornerCard),

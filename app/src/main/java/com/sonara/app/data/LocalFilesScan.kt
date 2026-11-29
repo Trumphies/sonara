@@ -3,24 +3,8 @@ package com.sonara.app.data
 import android.content.Context
 import android.net.Uri
 
-/**
- * Scan gabungan file lokal (v1.0.7) — butuh Android, jadi hidup di
- * file sendiri supaya LocalFilesPolicy.kt tetap murni Kotlin (dan
- * tetap bisa diuji harness JVM tanpa android.jar).
- *
- * Sumber: MediaStore ([LocalMusic]) + folder SAF pilihan user
- * ([SafFolderScanner]). Override tag, pengelompokan duplikat, dan
- * penandaan berkas hilang mengikuti [LocalFilesPolicy]. WAJIB
- * dipanggil dari thread IO (query ContentResolver + baca durasi).
- */
 object LocalFilesScan {
 
-    /**
-     * Mengembalikan (grup tampil, grup hilang) — grup hilang dihitung
-     * SEBELUM filter [hideMissing], supaya jumlahnya jujur walau
-     * barisnya disembunyikan. Pemeriksaan keberadaan yang gagal
-     * (null) dianggap ADA, bukan hilang.
-     */
     fun scanAll(
         context: Context,
         folders: List<LocalFolderEntry>,

@@ -1,13 +1,5 @@
 package com.sonara.app.data
 
-/**
- * Opsi layout Beranda + Koleksi v1.0.7 — murni Kotlin.
- *
- * Layout mengatur presentasi RAK (poster rail / wide rail di
- * Beranda, seksi "Your playlists" di Koleksi); baris lagu, kartu
- * mix, dan Keep listening tidak berubah bentuk di semua mode.
- * Nilai tak dikenal di storage = EDITORIAL (default lama).
- */
 enum class HomeLayout {
     EDITORIAL,
     COMPACT,
@@ -29,7 +21,6 @@ object LayoutPolicy {
         else -> HomeLayout.EDITORIAL
     }
 
-    /** Mode render rak untuk satu layout. */
     fun railMode(layout: HomeLayout): RailMode = when (layout) {
         HomeLayout.EDITORIAL -> RailMode.RAIL
         HomeLayout.COMPACT -> RailMode.LIST

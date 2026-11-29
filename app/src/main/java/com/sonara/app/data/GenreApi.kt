@@ -3,32 +3,8 @@ package com.sonara.app.data
 import org.json.JSONArray
 import org.json.JSONObject
 
-/**
- * Halaman genre ala YouTube Music (v1.10.33) — parsing MURNI dari
- * JSONObject, tanpa dependensi jaringan, supaya bisa diuji dari
- * fixture respons mentah (harness133).
- *
- * Dua jalur, keduanya data REAL:
- * 1. Browse (utama): tombol genre di halaman Explore
- *    (browseId FEmusic_explore) membawa browseEndpoint
- *    FEmusic_moods_and_genres_category + params opak per genre.
- *    Params TIDAK bisa dibangun dari label (token opak server) —
- *    harus ditemukan saat runtime dari respons Explore, lalu
- *    di-cache per sesi di SonaraState. Label yang tidak punya
- *    tombol di Explore jatuh ke jalur 2.
- * 2. Search (fallback): pencarian biasa label itu; Songs = hasil
- *    bertipe lagu, Music videos = sisanya. Seksi playlist/album
- *    TIDAK dibuat-buat — halaman fallback hanya menampilkan seksi
- *    yang datanya benar-benar ada.
- *
- * TIDAK ADA judul lagu/playlist/album yang di-hardcode di sini:
- * semua baris berasal dari respons. Judul rak dicocokkan dari
- * daftar judul yang diketahui (Indonesia + Inggris, sesuai hl
- * yang diminta) — rak tak dikenal dilewati, bukan ditebak.
- */
 object GenreApi {
 
-    /** Satu lagu di rak Songs halaman genre. */
     data class GenreSong(
         val videoId: String,
         val title: String,
@@ -39,18 +15,14 @@ object GenreApi {
         val artistBrowseId: String? = null,
     )
 
-    /** Satu kartu di rak playlist/video/album (twoRow item). */
     data class GenreCardItem(
         val title: String,
         val subtitle: String,
         val imageUrl: String?,
-        /** browseId koleksi (VL… playlist / MPRE… album); null untuk video. */
         val browseId: String?,
-        /** videoId; hanya untuk rak Music videos. */
         val videoId: String?,
     )
 
-    /** Isi halaman genre. [fromBrowse]=false berarti komposisi fallback. */
     data class GenrePageData(
         val title: String,
         val songs: List<GenreSong>,
@@ -61,16 +33,12 @@ object GenreApi {
         val fromBrowse: Boolean,
     )
 
-    /** browseId halaman kategori genre di Explore. */
     const val GENRE_CATEGORY_BROWSE_ID = "FEmusic_moods_and_genres_category"
 
-    /** browseId halaman Explore (sumber tombol genre + params). */
     const val EXPLORE_BROWSE_ID = "FEmusic_explore"
 
-    /** Batas tampil per rak — sama dengan batas hasil search (v1.10.18). */
     const val SECTION_LIMIT = 20
 
-    // ---- pencocokan judul rak (normalisasi: huruf kecil, alfanumerik) ----
 
     private fun norm(s: String): String =
         s.lowercase().filter { it.isLetterOrDigit() }
@@ -81,12 +49,6 @@ object GenreApi {
     private val VIDEO_TITLES = setOf("videomusik", "musicvideos")
     private val ALBUM_TITLES = setOf("album", "albums")
 
-    // ---- alias label app -> label tombol Explore (normalisasi) ----
-    //
-    // Tombol Explore berbahasa Indonesia (hl=id). Label app berbahasa
-    // Inggris; yang tidak punya padanan (Dangdut, Heartbreak,
-    // Podcasts, 1970s) SENGAJA tidak dipetakan — "Decades" bukan
-    // "1970s", jadi tidak dipaksakan. Tanpa padanan = jalur fallback.
     private val LABEL_ALIASES: Map<String, Set<String>> = mapOf(
         "hiphop" to setOf("hiphop"),
         "rb" to setOf("rbsoul"),
@@ -107,11 +69,6 @@ object GenreApi {
         "commute" to setOf("bepergian"),
     )
 
-    /**
-     * Params kategori genre untuk [label] dari respons Explore yang
-     * sudah diambil, atau null bila label itu tidak punya tombol
-     * (→ pemanggil memakai jalur fallback search). MURNI.
-     */
     fun resolveGenreParams(exploreRoot: JSONObject, label: String): String? {
         val wanted = norm(label)
         val candidates = (LABEL_ALIASES[wanted] ?: emptySet()) + wanted
@@ -148,12 +105,6 @@ object GenreApi {
         return found
     }
 
-    /**
-     * Parse halaman kategori genre (browse FEmusic_moods_and_genres_category).
-     * Mengembalikan null hanya bila respons tidak punya struktur yang
-     * dikenali sama sekali (payload error/kosong). Rak tak dikenal
-     * dilewati; rak kosong dipertahankan kosong (bukan diisi).
-     */
     fun parseGenreBrowse(root: JSONObject, titleFallback: String): GenrePageData? {
         var headerTitle: String? = null
         val songs = ArrayList<GenreSong>()
@@ -243,7 +194,6 @@ object GenreApi {
         )
     }
 
-    /** Baris lagu rak Songs — bentuk sama dengan hasil search. */
     private fun parseGenreSong(item: JSONObject): GenreSong? {
         val videoId = findVideoId(item) ?: return null
         val columns = item.optJSONArray("flexColumns") ?: return null
@@ -272,7 +222,6 @@ object GenreApi {
         return GenreSong(videoId, title, artist, durationMs, imageUrl, explicit, artistBrowseId)
     }
 
-    /** Kartu twoRow (playlist/video/album) — browseId/videoId dari endpoint. */
     private fun parseCardItem(twoRow: JSONObject): GenreCardItem? {
         val title = runsText(twoRow.optJSONObject("title")) ?: return null
         val subtitle = runsText(twoRow.optJSONObject("subtitle")) ?: ""
@@ -291,14 +240,6 @@ object GenreApi {
         )
     }
 
-    /**
-     * Daftar track koleksi (browse playlist VL… / album MPRE…):
-     * semua musicResponsiveListItemRenderer di respons. Kolom
-     * koleksi berbeda dari kolom search (artis di kolom 1, durasi
-     * di kolom akhir, kolom hitungan penonton di antaranya) — jadi
-     * durasi dicari di SEMUA kolom, dan artis hanya dari kolom 1
-     * yang bukan teks hitungan penonton.
-     */
     fun parseCollectionItems(root: JSONObject): List<GenreSong> {
         val out = ArrayList<GenreSong>()
         val seen = HashSet<String>()
@@ -370,13 +311,11 @@ object GenreApi {
         )
     }
 
-    /** "56 jt pemutaran" / "540 x ditonton" — bukan nama artis. */
     private fun looksLikeViewCount(text: String): Boolean {
         val t = text.lowercase()
         return t.contains("ditonton") || t.contains("pemutaran")
     }
 
-    /** browseId artis (UC…) dari run kolom artis — pola parseItem. */
     private fun artistBrowseIdFrom(item: JSONObject): String? {
         val columns = item.optJSONArray("flexColumns") ?: return null
         if (columns.length() < 2) return null
@@ -426,7 +365,6 @@ object GenreApi {
         return sb.toString().ifEmpty { null }
     }
 
-    /** Thumbnail terbesar dari musicThumbnailRenderer / thumbnailRenderer. */
     private fun largestThumb(node: JSONObject?): String? {
         if (node == null) return null
         val thumbs = node.optJSONObject("musicThumbnailRenderer")
@@ -442,7 +380,6 @@ object GenreApi {
         return selectArtworkUrl(candidates)
     }
 
-    /** "3:45" / "2.59" / "1:02:03" → ms; null bila bukan durasi. */
     private fun parseDuration(s: String): Long? {
         val t = s.trim()
         val normalized = if (t.matches(Regex("\\d{1,2}\\.\\d{2}"))) t.replace(".", ":") else t
@@ -455,7 +392,6 @@ object GenreApi {
         }
     }
 
-    /** GenreSong → Track pemutar (pemetaan yang sama dengan search()). */
     fun genreSongToTrack(song: GenreSong): Track = Track(
         id = "ytm:${song.videoId}",
         title = song.title,
@@ -470,7 +406,6 @@ object GenreApi {
         artistBrowseId = song.artistBrowseId,
     )
 
-    /** Kartu video → Track pemutar (audio, seperti semua baris app). */
     fun cardVideoToTrack(card: GenreCardItem): Track? {
         val videoId = card.videoId ?: return null
         return Track(

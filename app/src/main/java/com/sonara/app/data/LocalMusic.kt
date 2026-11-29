@@ -5,15 +5,6 @@ import android.content.Context
 import android.os.Build
 import android.provider.MediaStore
 
-/**
- * Scan MP3 / audio lokal dari MediaStore perangkat.
- *
- * Hanya file musik (IS_MUSIC = 1, durasi > 30 detik). Hasilnya Track
- * sumber LOKAL dengan streamUrl berupa content:// URI — ExoPlayer
- * bisa memutarnya langsung. Izin READ_MEDIA_AUDIO (API 33+) atau
- * READ_EXTERNAL_STORAGE (API ≤ 32) diminta di MainActivity; kalau
- * ditolak, fungsi ini mengembalikan list kosong (bukan crash).
- */
 object LocalMusic {
     fun scan(context: Context): List<Track> {
         val out = ArrayList<Track>()

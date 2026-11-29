@@ -3,34 +3,13 @@ package com.sonara.app.data
 import org.json.JSONArray
 import org.json.JSONObject
 
-/**
- * Profil artis + History (v1.10.18).
- *
- * Semua data dari respons InnerTube WEB_REMIX yang SUDAH dipakai app
- * (endpoint /browse yang sama dengan jalur lirik). Tidak ada data
- * karangan: nama/artwork/about/lagu/album/artis-serupa HANYA dari
- * JSON yang dikembalikan API; angka (subscriber, play count, view
- * count) TIDAK PERNAH ditampilkan meskipun ada di respons.
- *
- * Fungsi parse di sini MURNI (menerima JSONObject) supaya bisa diuji
- * dari fixture JSON nyata tanpa jaringan. Fungsi fetch bersifat
- * blocking — pemanggil WAJIB memanggilnya dari Dispatchers.IO,
- * seperti pemanggilan YoutubeMusicApi lainnya.
- */
 object ArtistApi {
 
-    /** Satu album/single/EP dari rak "Albums" / "Singles & EPs". */
     data class AlbumItem(
         val title: String,
-        /** Tahun/teks subtitle apa adanya dari API (mis. "2026"). */
         val subtitle: String,
         val imageUrl: String?,
         val browseId: String?,
-        /**
-         * "Album" / "Single" / "EP" HANYA bila kata itu benar-benar
-         * ada di subtitle respons. Subtitle yang hanya berisi tahun
-         * (kasus umum rak Albums) → "" = tanpa label tipe.
-         */
         val kindLabel: String,
     )
 
@@ -44,23 +23,17 @@ object ArtistApi {
         val name: String,
         val browseId: String,
         val imageUrl: String?,
-        /** Teks "About" verbatim dari API; null bila tidak dikembalikan. */
         val aboutText: String?,
         val topSongs: List<YoutubeMusicApi.YtmResult>,
         val albums: List<AlbumItem>,
         val similarArtists: List<SimilarArtist>,
-        /** True = halaman ini fallback hasil pencarian, BUKAN profil browse. */
         val isSearchFallback: Boolean,
-        /** Terisi hanya saat fallback: hasil pencarian nama artis. */
         val searchTracks: List<Track> = emptyList(),
     )
 
-    /** Satu blok isi sheet History: teks VERBATIM + label jenis/sumber. */
     data class HistoryBlock(
         val kind: HistoryKind,
-        /** Label jenis blok, mis. "From the video description". */
         val label: String,
-        /** Teks verbatim dari API. */
         val text: String,
     )
 
@@ -68,9 +41,7 @@ object ArtistApi {
 
     data class HistoryContent(val blocks: List<HistoryBlock>)
 
-    // ---------- helpers JSON (mirip YoutubeMusicApi, mandiri) ----------
 
-    /** Gabungkan runs[].text — endpoint navigasi sengaja dibuang. */
     fun runsText(textObj: JSONObject?): String? {
         if (textObj == null) return null
         val runs = textObj.optJSONArray("runs") ?: return textObj.optString("simpleText", null)
@@ -82,16 +53,6 @@ object ArtistApi {
         return out.ifBlank { null }
     }
 
-    /**
-     * Thumbnail terbesar. Bentuk yang ditemui di respons: pemanggil
-     * meneruskan wrapper `thumbnail` / `thumbnailRenderer` yang
-     * bentuknya {musicThumbnailRenderer: {thumbnail: {thumbnails}}},
-     * atau parent yang membawa kunci `thumbnail`. Rantai ke-2
-     * (v1.10.18, perbaikan bug harness118b): tanpa rantai ini semua
-     * artwork profil/album/serupa selalu null — pemanggil tidak
-     * pernah meneruskan parent, sehingga rantai pertama tidak
-     * pernah kena.
-     */
     fun largestThumb(node: JSONObject?): String? {
         if (node == null) return null
         val thumbs = node.optJSONObject("thumbnail")
@@ -130,21 +91,10 @@ object ArtistApi {
         return null
     }
 
-    /** Nama artis pertama dari string "A, B, C" (ketuk baris artis). */
     fun firstArtistName(artist: String): String =
         artist.split(",").firstOrNull()?.trim().orEmpty().ifBlank { artist.trim() }
 
-    // ---------- resolve browseId artis dari hasil search ----------
 
-    /**
-     * Cari browseId artis (UC…) dari JSON respons search mentah.
-     * Preferensi: run yang teksnya SAMA PERSIS dengan nama artis
-     * (judul card-shelf / run artis di list item). Bila tidak ada yang
-     * persis, null — pemanggil memakai fallback halaman pencarian.
-     * Terverifikasi dari fixture search "Tory Lanez" (22 Nov 2026):
-     * satu-satunya pasangan (teks, browseId) adalah
-     * ("Tory Lanez", UCYKF8xDQoRGUAFr867VQUTQ).
-     */
     fun resolveArtistBrowseId(searchRoot: JSONObject, artistName: String): String? {
         val wanted = artistName.trim()
         if (wanted.isEmpty()) return null
@@ -171,21 +121,12 @@ object ArtistApi {
             }
         }
         walk(searchRoot)
-        // 1) teks sama persis (case-insensitive)
         pairs.firstOrNull { it.first.equals(wanted, ignoreCase = true) }?.let { return it.second }
-        // 2) run artis pertama yang teksnya diawali nama artis
-        // (mis. "Tory Lanez" di antara run lain) — tetap UC yang sama.
         pairs.firstOrNull { it.first.trim().equals(wanted, ignoreCase = true) }?.let { return it.second }
         return null
     }
 
-    // ---------- parse halaman browse artis ----------
 
-    /**
-     * Parse respons /browse artis. Null bila tidak ada header nama
-     * artis (respons bukan halaman artis) — pemanggil memakai
-     * fallback halaman pencarian.
-     */
     fun parseArtistBrowse(root: JSONObject, browseId: String): ArtistProfile? {
         var header: JSONObject? = null
         fun findHeader(node: Any?) {
@@ -215,7 +156,6 @@ object ArtistApi {
         val name = header?.let { runsText(it.optJSONObject("title")) } ?: return null
         val imageUrl = header?.let { largestThumb(it.optJSONObject("thumbnail")) }
 
-        // About: musicDescriptionShelfRenderer yang header-nya "About".
         var aboutText: String? = null
         val topSongs = ArrayList<YoutubeMusicApi.YtmResult>()
         val albums = ArrayList<AlbumItem>()
@@ -227,7 +167,7 @@ object ArtistApi {
                     if (node.has("musicDescriptionShelfRenderer")) {
                         val shelf = node.getJSONObject("musicDescriptionShelfRenderer")
                         val shelfHeader = runsText(shelf.optJSONObject("header"))
-                        if (shelfHeader == "About" && aboutText == null) {
+                        if ((shelfHeader == "About" || shelfHeader == "Tentang") && aboutText == null) {
                             aboutText = runsText(shelf.optJSONObject("description"))
                                 ?.trim()?.takeIf { it.isNotEmpty() }
                         }
@@ -235,7 +175,7 @@ object ArtistApi {
                     if (node.has("musicShelfRenderer")) {
                         val shelf = node.getJSONObject("musicShelfRenderer")
                         val title = runsText(shelf.optJSONObject("title"))
-                        if (title == "Top songs") {
+                        if (title == "Top songs" || title == "Lagu teratas") {
                             val contents = shelf.optJSONArray("contents")
                             if (contents != null) {
                                 for (i in 0 until contents.length()) {
@@ -254,21 +194,22 @@ object ArtistApi {
                             ?.optJSONObject("title")
                         val title = runsText(shelfHeader)
                         val contents = shelf.optJSONArray("contents")
-                        if (contents != null && (title == "Albums" || title == "Singles & EPs")) {
+                        if (contents != null && (title == "Albums" || title == "Album" ||
+                                title == "Singles & EPs" || title == "Single & EP" ||
+                                title == "Singles & EP")) {
                             for (i in 0 until contents.length()) {
                                 val twoRow = contents.optJSONObject(i)
                                     ?.optJSONObject("musicTwoRowItemRenderer") ?: continue
                                 parseAlbumItem(twoRow)?.let { albums.add(it) }
                             }
                         }
-                        if (contents != null && title == "Fans might also like") {
+                        if (contents != null && (title == "Fans might also like" ||
+                                title == "Penggemar mungkin juga suka")) {
                             for (i in 0 until contents.length()) {
                                 val twoRow = contents.optJSONObject(i)
                                     ?.optJSONObject("musicTwoRowItemRenderer") ?: continue
                                 val titlePair = firstRunWithBrowseId(twoRow.optJSONObject("title"))
                                 val nm = runsText(twoRow.optJSONObject("title")) ?: continue
-                                // v1.10.19: dedupe nama (key LazyColumn =
-                                // nama) — rak yang sama bisa ter-walk dua kali.
                                 if (similar.any { it.name == nm }) continue
                                 val bid = titlePair?.second
                                     ?: twoRow.optJSONObject("navigationEndpoint")
@@ -300,15 +241,12 @@ object ArtistApi {
             imageUrl = imageUrl,
             aboutText = aboutText,
             topSongs = topSongs,
-            // v1.10.19: dedupe judul+subtitle (key LazyColumn) — rak yang
-            // sama bisa ter-walk dua kali; kemunculan pertama dipertahankan.
             albums = albums.distinctBy { it.title + it.subtitle },
             similarArtists = similar,
             isSearchFallback = false,
         )
     }
 
-    /** Baris lagu dari rak "Top songs" — bentuk sama dengan hasil search. */
     fun parseListItem(
         item: JSONObject,
         fallbackArtist: String,
@@ -353,9 +291,6 @@ object ArtistApi {
         if (columns.length() > 1) {
             val second = colText(1) ?: ""
             if (second.isNotBlank()) {
-                // v1.10.19: lewati label tipe seperti parseItem; bila
-                // tidak ada bagian non-label, fallbackArtist dipertahankan
-                // (nama artis profil) — label tidak pernah menimpanya.
                 val extracted = extractArtistFromSubtitle(second)
                 if (extracted.isNotEmpty()) artist = extracted
                 for (p in second.split(" • ")) {
@@ -369,7 +304,6 @@ object ArtistApi {
         return YoutubeMusicApi.YtmResult(vid, title, artist, durationMs, false, explicit, imageUrl)
     }
 
-    /** Item rak Albums/Singles — kindLabel hanya dari kata di subtitle. */
     fun parseAlbumItem(twoRow: JSONObject): AlbumItem? {
         val title = runsText(twoRow.optJSONObject("title")) ?: return null
         val subtitle = runsText(twoRow.optJSONObject("subtitle")) ?: ""
@@ -392,7 +326,6 @@ object ArtistApi {
         )
     }
 
-    /** "3:45" / "4.32" → ms; null bila bukan durasi. */
     fun parseDuration(text: String): Long? {
         val t = text.trim()
         val m = Regex("""^(\d+)[.:](\d{2})$""").matchEntire(t) ?: return null
@@ -402,14 +335,7 @@ object ArtistApi {
         return (min * 60 + sec) * 1000
     }
 
-    // ---------- fetch (blocking; panggil dari Dispatchers.IO) ----------
 
-    /**
-     * Ambil profil artis. Jalur: browseId yang diberikan → resolve
-     * lewat search (forceKotlin, gl/hl dihormati) → browse. Bila
-     * semua gagal, kembalikan halaman fallback hasil pencarian
-     * (isSearchFallback = true) — BUKAN profil palsu.
-     */
     fun fetchArtistProfile(
         api: YoutubeMusicApi,
         artistName: String,
@@ -420,8 +346,6 @@ object ArtistApi {
         val name = firstArtistName(artistName)
         var bid = browseId?.takeIf { it.isNotBlank() }
         if (bid == null) {
-            // Resolve lewat search mentah (Kotlin) supaya gl/hl
-            // dihormati — Go mengabaikan region.
             bid = resolveFromSearch(api, name, gl, hl)
         }
         if (bid != null) {
@@ -431,7 +355,6 @@ object ArtistApi {
                 if (profile != null) return profile
             }
         }
-        // Fallback jujur: hasil pencarian nama artis.
         val tracks = api.search(name, gl, hl, forceKotlin = true)
             .getOrElse { emptyList() }
         return ArtistProfile(
@@ -439,7 +362,7 @@ object ArtistApi {
             browseId = bid ?: "",
             imageUrl = null,
             aboutText = null,
-            topSongs = emptyList(),
+            topSongs = searchFallbackTopSongs(tracks),
             albums = emptyList(),
             similarArtists = emptyList(),
             isSearchFallback = true,
@@ -447,11 +370,6 @@ object ArtistApi {
         )
     }
 
-    /**
-     * Resolve browseId dari hasil search mentah (Kotlin): hanya
-     * dipakai bila run artis hasil itu bernama SAMA dengan nama yang
-     * dicari — nama ambigu tidak boleh salah ambil artis lain.
-     */
     private fun resolveFromSearch(
         api: YoutubeMusicApi,
         name: String,
@@ -465,12 +383,6 @@ object ArtistApi {
         }?.artistBrowseId
     }
 
-    /**
-     * Rakit isi sheet History untuk satu lagu: deskripsi video
-     * (verbatim) + About artis (verbatim). Blok yang datanya kosong
-     * tidak dibuat — bila keduanya kosong, blocks kosong = empty
-     * state jujur di UI.
-     */
     fun fetchHistory(
         api: YoutubeMusicApi,
         track: Track,
@@ -505,3 +417,28 @@ object ArtistApi {
         return HistoryContent(blocks)
     }
 }
+
+fun searchFallbackTopSongs(
+    tracks: List<Track>,
+    limit: Int = 5,
+): List<YoutubeMusicApi.YtmResult> =
+    tracks.filter { !it.youtubeVideoId.isNullOrBlank() }
+        .take(limit)
+        .map { t ->
+            YoutubeMusicApi.YtmResult(
+                videoId = t.youtubeVideoId!!,
+                title = t.title,
+                artist = t.artist,
+                durationMs = t.durationMs,
+                isSong = false,
+                explicit = t.explicit,
+                imageUrl = t.imageUrl,
+                artistBrowseId = t.artistBrowseId,
+                playCount = t.playCount,
+                countKind = t.countKind,
+                year = t.year,
+                isPodcastEpisode = t.isPodcastEpisode,
+                podcastShowTitle = t.podcastShowTitle ?: "",
+            )
+        }
+

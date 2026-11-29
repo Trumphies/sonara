@@ -2,20 +2,6 @@ package com.sonara.app.data
 
 import org.json.JSONObject
 
-/**
- * Kebijakan file lokal v1.0.7 — murni Kotlin, tanpa Android.
- *
- * - Tag override: judul/artis/album TAMPILAN per file, disimpan
- *   lokal saja; file aslinya TIDAK PERNAH ditulis ulang.
- * - Duplikat: salinan yang sama (judul + artis + durasi, setelah
- *   normalisasi) digabung jadi satu entri; sumber yang dipakai
- *   bisa dipilih per grup.
- * - Hilang: file yang provider-nya laporkan tidak ada ditandai
- *   (bukan dihapus diam-diam); pemeriksaan yang gagal (exception)
- *   dianggap "tidak diketahui", bukan hilang.
- * - Folder SAF: daftar URI tree yang dipilih user; klasifikasi
- *   audio memakai MIME + ekstensi (tanpa menebak isi file).
- */
 data class LocalTagOverride(
     val title: String = "",
     val artist: String = "",
@@ -24,20 +10,15 @@ data class LocalTagOverride(
     fun isEmpty(): Boolean = title.isBlank() && artist.isBlank() && album.isBlank()
 }
 
-/** Satu folder musik pilihan user (SAF tree URI + label tampil). */
 data class LocalFolderEntry(
     val uriString: String,
     val displayName: String,
 )
 
-/** Satu grup tampil seksi musik lokal: salinan + efektif + hilang. */
 data class LocalTrackGroup(
-    /** Kunci grup (judul + artis + durasi ternormalisasi). */
     val key: String,
     val copies: List<Track>,
-    /** Salinan yang diputar saat baris diketuk. */
     val effective: Track,
-    /** True bila TIDAK ADA salinan yang filenya masih ada. */
     val missing: Boolean,
 )
 data class LocalGroup(
@@ -45,7 +26,6 @@ data class LocalGroup(
     val effectiveTrack: Track,
 )
 
-/** Entri tampil seksi musik lokal. */
 data class LocalEntry(
     val track: Track,
     val copies: List<Track>,
@@ -62,7 +42,6 @@ object LocalFilesPolicy {
 
     const val DIRECTORY_MIME = "vnd.android.document/directory"
 
-    /** Terapkan override tampil; field kosong = pakai nilai asli. */
     fun applyOverrides(
         tracks: List<Track>,
         overrides: Map<String, LocalTagOverride>,
@@ -110,19 +89,11 @@ object LocalFilesPolicy {
         }
     }
 
-    /** Kunci grup duplikat: judul + artis ternormalisasi + durasi persis. */
     fun groupKey(track: Track): String {
         fun norm(s: String): String = s.lowercase().trim().split(Regex("\\s+")).joinToString(" ")
         return norm(track.title) + "\u0001" + norm(track.artist) + "\u0001" + track.durationMs.toString()
     }
 
-    /**
-     * Gabungkan duplikat. [preferred] memetakan kunci grup -> id track
-     * yang dipilih user (bentuk yang disimpan UI); sebagai toleransi,
-     * id salinan pertama grup juga diterima sebagai kunci (bentuk
-     * yang dipakai harness/fixtures lama). Tanpa pilihan, salinan
-     * pertama yang menang. Urutan grup = urutan kemunculan pertama.
-     */
     fun groupDuplicates(
         tracks: List<Track>,
         preferred: Map<String, String> = emptyMap(),
@@ -139,12 +110,6 @@ object LocalFilesPolicy {
         }
     }
 
-    /**
-     * Tandai tiap track apakah filenya hilang, satu entri per track
-     * masukan (urut sama). [copies] = salinan segrupnya; [missing] =
-     * id track ada di [missingIds]. Pengelompokan sendiri ditangani
-     * [groupDuplicates]/[scanAll] — fungsi ini hanya menandai.
-     */
     fun markMissing(
         tracks: List<Track>,
         missingIds: Set<String>,
@@ -163,7 +128,6 @@ object LocalFilesPolicy {
         }
     }
 
-    /** True bila dokumen ini file audio (MIME audio ATAU ekstensi audio). */
     fun isAudioFile(displayName: String, mimeType: String): Boolean {
         if (mimeType.startsWith("audio/")) return true
         val ext = displayName.substringAfterLast('.', "").lowercase()
@@ -173,7 +137,6 @@ object LocalFilesPolicy {
     fun isDirectory(displayName: String, mimeType: String): Boolean =
         mimeType == DIRECTORY_MIME
 
-    /** Bersihkan daftar URI folder: buang kosong, dedupe, cap 8. */
     fun normalizeFolderUris(uris: List<String>): List<String> {
         val seen = LinkedHashSet<String>()
         for (uri in uris) {
@@ -184,11 +147,6 @@ object LocalFilesPolicy {
         return seen.toList()
     }
 
-    /**
-     * Nama tampil folder dari URI tree SAF, tanpa query ContentResolver:
-     * segmen terakhir document id setelah ':' lalu setelah '/'
-     * ("primary:Music" → "Music"). Bukan nama file — hanya label chip.
-     */
     fun folderDisplayName(uriString: String): String {
         val decoded = runCatching {
             java.net.URLDecoder.decode(uriString, "UTF-8")
@@ -198,11 +156,6 @@ object LocalFilesPolicy {
         return name.takeIf { it.isNotBlank() } ?: "Folder"
     }
 
-    /**
-     * Label satu salinan untuk dialog pilih salinan: SAF → nama berkas
-     * dari document id; MediaStore → "Media library". Tidak pernah
-     * menampilkan URI mentah ke user.
-     */
     fun copyLabel(track: Track): String {
         if (track.id.startsWith("saf:")) {
             val decoded = runCatching {

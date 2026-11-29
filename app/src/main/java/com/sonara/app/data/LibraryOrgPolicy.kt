@@ -3,34 +3,17 @@ package com.sonara.app.data
 import org.json.JSONArray
 import org.json.JSONObject
 
-/**
- * Organisasi Koleksi lokal (v1.0.6): pin, folder, tag, dan sakelar
- * auto-download per playlist. Logika MURNI (tanpa Android).
- *
- * Disimpan TERPISAH dari model [Playlist] yang disinkron ke cloud
- * (pola yang sama dengan cover playlist v1.10.41): menambah field
- * ke Playlist akan mengubah kesetaraan diff sinkron dan memicu
- * re-push seluruh playlist. Semua state di sini lokal saja, tidak
- * pernah disinkron.
- */
 
-/** Satu folder playlist buatan user. */
 data class PlaylistFolder(
     val id: String,
     val name: String,
 )
 
-/** Seluruh state organisasi Koleksi (satu dokumen JSON di prefs). */
 data class LibraryOrg(
-    /** Id playlist yang di-pin, urutan = urutan mem-pin. */
     val pinnedIds: List<String> = emptyList(),
-    /** Folder, urutan = urutan pembuatan. */
     val folders: List<PlaylistFolder> = emptyList(),
-    /** playlistId -> folderId. Id yang foldernya tidak ada diabaikan. */
     val playlistFolder: Map<String, String> = emptyMap(),
-    /** playlistId -> tag (sudah dinormalisasi). */
     val tags: Map<String, Set<String>> = emptyMap(),
-    /** Id playlist yang auto-download-nya menyala. */
     val autoDownloadIds: Set<String> = emptySet(),
 )
 
@@ -38,7 +21,6 @@ object LibraryOrgPolicy {
     const val MAX_TAG_LENGTH = 24
     const val MAX_TAGS_PER_PLAYLIST = 8
 
-    /** Urutan tampil: yang di-pin dulu (urutan pin), sisanya urutan simpan. */
     fun applyOrgToPlaylists(playlists: List<Playlist>, org: LibraryOrg): List<Playlist> {
         val byId = playlists.associateBy { it.id }
         val pinned = org.pinnedIds.mapNotNull { byId[it] }
@@ -46,7 +28,6 @@ object LibraryOrgPolicy {
         return pinned + playlists.filter { it.id !in pinnedSet }
     }
 
-    /** Kelompok tampil: pin, lalu tiap folder (urutan buat), lalu tanpa folder. */
     data class PlaylistGroups(
         val pinned: List<Playlist>,
         val folders: List<Pair<PlaylistFolder, List<Playlist>>>,
@@ -67,7 +48,6 @@ object LibraryOrgPolicy {
         return PlaylistGroups(pinned, folderGroups, unfiled)
     }
 
-    /** Pin/unpin satu playlist; urutan pin = urutan mem-pin. */
     fun togglePin(org: LibraryOrg, playlistId: String): LibraryOrg {
         val pinned = org.pinnedIds.toMutableList()
         if (!pinned.remove(playlistId)) pinned.add(playlistId)
@@ -77,7 +57,6 @@ object LibraryOrgPolicy {
     fun isPinned(org: LibraryOrg, playlistId: String): Boolean =
         playlistId in org.pinnedIds
 
-    /** Buat folder; null bila nama kosong (setelah trim). */
     fun createFolder(org: LibraryOrg, rawName: String): LibraryOrg? {
         val name = rawName.trim()
         if (name.isEmpty()) return null
@@ -88,7 +67,6 @@ object LibraryOrgPolicy {
         return org.copy(folders = org.folders + folder)
     }
 
-    /** Ganti nama folder; null bila folder tidak ada atau nama kosong. */
     fun renameFolder(org: LibraryOrg, folderId: String, rawName: String): LibraryOrg? {
         val name = rawName.trim()
         if (name.isEmpty()) return null
@@ -100,7 +78,6 @@ object LibraryOrgPolicy {
         )
     }
 
-    /** Hapus folder; playlist di dalamnya TIDAK ikut terhapus (jadi tanpa folder). */
     fun deleteFolder(org: LibraryOrg, folderId: String): LibraryOrg {
         return org.copy(
             folders = org.folders.filter { it.id != folderId },
@@ -108,10 +85,6 @@ object LibraryOrgPolicy {
         )
     }
 
-    /**
-     * Pindahkan playlist ke folder ([folderId] null = keluarkan dari
-     * folder). Folder yang tidak dikenal = tidak berubah.
-     */
     fun movePlaylistToFolder(
         org: LibraryOrg,
         playlistId: String,
@@ -123,13 +96,11 @@ object LibraryOrgPolicy {
         return org.copy(playlistFolder = updated)
     }
 
-    /** Folder tempat playlist berada, atau null (tanpa folder / folder tidak ada). */
     fun folderOf(org: LibraryOrg, playlistId: String): String? {
         val folderId = org.playlistFolder[playlistId] ?: return null
         return folderId.takeIf { id -> org.folders.any { it.id == id } }
     }
 
-    /** Jumlah playlist per folder (hanya playlist yang masih ada). */
     fun folderCounts(playlists: List<Playlist>, org: LibraryOrg): Map<String, Int> {
         val liveIds = playlists.map { it.id }.toSet()
         val counts = HashMap<String, Int>()
@@ -141,14 +112,12 @@ object LibraryOrgPolicy {
         return counts
     }
 
-    /** Normalisasi tag: trim + lowercase; null bila kosong / terlalu panjang. */
     fun normalizeTag(raw: String): String? {
         val tag = raw.trim().lowercase()
         if (tag.isEmpty() || tag.length > MAX_TAG_LENGTH) return null
         return tag
     }
 
-    /** Tambah/hapus satu tag pada playlist (maks [MAX_TAGS_PER_PLAYLIST]). */
     fun toggleTag(org: LibraryOrg, playlistId: String, rawTag: String): LibraryOrg {
         val tag = normalizeTag(rawTag) ?: return org
         val current = org.tags[playlistId].orEmpty().toMutableSet()
@@ -158,11 +127,9 @@ object LibraryOrgPolicy {
         return org.copy(tags = updated)
     }
 
-    /** Semua tag yang dipakai, terurut. */
     fun allTagsUsed(org: LibraryOrg): List<String> =
         org.tags.values.flatten().toSortedSet().toList()
 
-    /** Saring playlist: harus punya SEMUA tag terpilih (AND); tanpa filter = semua. */
     fun filterPlaylistsByTags(
         playlists: List<Playlist>,
         org: LibraryOrg,
@@ -175,7 +142,6 @@ object LibraryOrgPolicy {
         }
     }
 
-    /** Sakelar auto-download satu playlist. */
     fun toggleAutoDownload(org: LibraryOrg, playlistId: String): LibraryOrg {
         val ids = org.autoDownloadIds.toMutableSet()
         if (!ids.remove(playlistId)) ids.add(playlistId)
@@ -185,7 +151,6 @@ object LibraryOrgPolicy {
     fun isAutoDownload(org: LibraryOrg, playlistId: String): Boolean =
         playlistId in org.autoDownloadIds
 
-    /** Saring entri tampilan detail playlist dari query cari. */
     fun filterPlaylistEntries(entries: List<Track>, query: String): List<Track> {
         val q = query.trim().lowercase()
         if (q.isBlank()) return entries
@@ -194,11 +159,6 @@ object LibraryOrgPolicy {
         }
     }
 
-    /**
-     * Urutkan entri tampilan detail playlist. DATE_ADDED = urutan
-     * simpan trackIds (identitas). PLAYS memakai hitungan putar
-     * (tanpa hitungan = 0); seri (tie) mempertahankan urutan simpan.
-     */
     fun sortPlaylistEntries(
         entries: List<Track>,
         sort: PlaylistDetailSort,
@@ -218,7 +178,6 @@ object LibraryOrgPolicy {
         }
     }
 
-    // ---- serialisasi JSON (org.json; LocalStore hanya menyimpan string) ----
 
     fun orgToJson(org: LibraryOrg): JSONObject {
         val o = JSONObject()
@@ -295,7 +254,6 @@ object LibraryOrgPolicy {
 
     fun orgToJsonString(org: LibraryOrg): String = orgToJson(org).toString()
 
-    /** String null/kosong/rusak = org default, tanpa crash. */
     fun orgFromJsonString(raw: String?): LibraryOrg {
         if (raw.isNullOrBlank()) return LibraryOrg()
         return try {
@@ -305,10 +263,8 @@ object LibraryOrgPolicy {
         }
     }
 
-    /** Bantu fixture: round-trip lewat string JSON. */
     fun orgRoundTrip(org: LibraryOrg): LibraryOrg =
         orgFromJsonString(orgToJsonString(org))
 }
 
-/** Urutan tampilan detail playlist (v1.0.6). */
 enum class PlaylistDetailSort { DATE_ADDED, TITLE, ARTIST, PLAYS }

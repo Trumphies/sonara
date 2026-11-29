@@ -1,17 +1,5 @@
 package com.sonara.app.data
 
-/**
- * Keputusan tampilan identitas header Beranda (v1.10.4) — fungsi
- * MURNI tanpa dependensi Android supaya bisa diuji di JVM.
- *
- * Aturan (sesuai permintaan user: header = identitas akun Google):
- * - Belum login, atau nama akun kosong → tampilan lama persis
- *   seperti sebelum v1.10.4 ("tuan 👋" + avatar "T"); tidak ada
- *   foto, tidak ada sisa identitas akun yang sudah logout.
- * - Login + nama akun ada → nama akun apa adanya + 👋, inisial =
- *   huruf pertama nama (fallback bila foto gagal dimuat/offline),
- *   foto = photoUrl bila tidak kosong.
- */
 data class HeaderIdentity(
     val displayText: String,
     val initial: String?,

@@ -1,65 +1,5 @@
 package com.sonara.app.data
 
-/**
- * Tema SONARA v1.10.37 — theme switcher di Settings.
- *
- * SATU sumber token untuk 7 tema x 2 mode = 14 varian. File ini MURNI
- * Kotlin (tanpa Compose) supaya harness bisa mengompilasinya mandiri
- * dan memeriksa kontras WCAG tiap pasangan dari tabel yang sama persis
- * dengan yang dipakai app (lihat harness127).
- *
- * Identitas tiap tema harus selamat dari flip mode: mode hanya mengubah
- * luminans permukaan, bukan bentuk/aksen/karakter tema.
- *
- * - ARUS: identitas bawaan (kertas hangat + oranye bakar). Light =
- *   token persis v1.7–v1.10.25; Dark = kertas menjadi arang hangat,
- *   oranye dipertahankan.
- * - SENJA (prototype "Senja Gelap", arah 01): plum-ungu + amber.
- *   Token WARNA dark dikutip persis dari CSS prototype
- *   (bg #17121F, surface #221A30, surface2 #2E2142, text #F7EFE1,
- *   muted #A99BC2, accent #FFB347, accent2 #FF7A4D, border #372A4E,
- *   Plus Jakarta Sans). Bentuk/densitas/gerak v1.10.27: radius
- *   lebih tajam (10/16dp), baris lebih rapat, glow amber pada
- *   elemen yang sedang jalan. Light = luminans dibalik dengan
- *   amber yang digelapkan untuk peran teks.
- * - BLOK (prototype arah 03): color-blocking berani, border tebal,
- *   bayangan keras, judul kapital. Token WARNA light dikutip persis
- *   dari CSS prototype (bg #FFF1C9, surface #FFFFFF, surface2
- *   #FFE36E, text #131313, muted #4A4438, accent #FF3D68, accent2
- *   #245BFF, border #131313, Bricolage Grotesque) beserta border
- *   2px + bayangan keras 5/4/3px dan h2 kapital. Bentuk v1.10.27
- *   mengikuti spec koreksi (nyaris-kotak 6/8dp) — radius 22px
- *   prototype TIDAK dipakai karena justru menyamarkan Blok dari
- *   ARUS. Dark = luminans dibalik, border menjadi krem.
- * - GETAR (prototype GETAR): field generatif seeded per lagu di atas
- *   dasar tinta #0E0E14, Archivo + JetBrains Mono. Aksen default =
- *   seed 0 (#FF8A7A); aksen per lagu berasal dari [getarSeedFor]
- *   dan hanya dipakai garis field (lihat ui/GetarField.kt).
- *
- * PITA dan Galeri SENGAJA tidak ada: PITA ditolak user ("kurang"),
- * Galeri terlalu mirip ARUS (sama-sama terang editorial).
- *
- * Peran warna:
- * - background/surface/surfaceVariant: permukaan struktural.
- * - text/textMuted/outline: teks + garis.
- * - accent: aksen peran TEKS (link, label aktif, ikon) — harus
- *   terbaca di atas background.
- * - accentFill: aksen peran ISI (tombol, pill aktif, indikator) —
- *   dipasangkan dengan onAccent.
- * - accentDark: varian aksen gelap (tekan/gradien).
- * - accentSoft: latar aksen lembut.
- * - accentOnDark: aksen di atas panggung GELAP (layar detail) —
- *   nilainya aksen mode gelap tema itu di KEDUA mode, karena
- *   panggung detail selalu gelap.
- * - chrome/onChrome: chrome mengambang yang MEMBALIK (pill aktif,
- *   chip terpilih) — kontras terhadap background.
- * - stage: permukaan gelap yang TETAP gelap di semua varian
- *   (kapsul mini player, strip Jam, kartu panggung) — isinya
- *   selalu teks putih tetap.
- * - avatar/onAvatar: lingkaran avatar + huruf di atasnya.
- * - poster/posterFallback: emas poster (dekorasi tetap) + latar
- *   kartu poster saat tanpa artwork.
- */
 enum class AppThemeId {
     ARUS,
     SENJA,
@@ -75,69 +15,48 @@ enum class AppThemeMode {
     DARK,
 }
 
-/** Font isi/body tiap tema (diselesaikan ke FontFamily di Theme.kt). */
 enum class AppBodyFont {
-    /** SansSerif sistem — ARUS + Blok (body tetap netral). */
     SYSTEM,
 
-    /** Plus Jakarta Sans (dibundel) — Senja. */
     JAKARTA,
 
-    /** Archivo (dibundel, OFL) — GETAR. */
     ARCHIVO,
 
-    /** Space Grotesk (dibundel, OFL) — RASI. */
     SPACE_GROTESK,
 
-    /** Inter (dibundel, OFL) — PASAR + SENYAP. */
     INTER,
 }
 
-/** Font label mono tiap tema (diselesaikan ke FontFamily di Theme.kt). */
 enum class AppLabelFont {
-    /** Monospace sistem — ARUS, Senja, Blok. */
     SYSTEM_MONO,
 
-    /** JetBrains Mono (dibundel, OFL) — GETAR. */
     JETBRAINS,
 
-    /** IBM Plex Mono (dibundel, OFL) — RASI (label koordinat). */
     PLEX_MONO,
 
-    /** Inter (dibundel, OFL) — PASAR + SENYAP (label). */
     INTER,
 }
 
-/** Karakter easing gerak tiap tema (dipetakan ke Easing Compose di UI). */
 enum class AppMotionEasing {
     FAST_OUT_SLOW_IN,
     LINEAR_OUT_SLOW_IN,
     LINEAR,
-    /** Overshoot kenyal PASAR (cubic-bezier .34,1.8,.64,1 di Theme.kt). */
     OVERSHOOT,
 }
 
-/** Font display tiap tema (diselesaikan ke FontFamily di Theme.kt). */
 enum class AppDisplayFont {
-    /** SansSerif + Black — tampilan ARUS bawaan. */
     SYSTEM_BLACK,
 
-    /** Plus Jakarta Sans (dibundel) — Senja. */
     JAKARTA,
 
-    /** Bricolage Grotesque ExtraBold (dibundel, OFL) — Blok. */
     BRICOLAGE,
 
-    /** Archivo Bold (dibundel, OFL) — GETAR. */
     ARCHIVO,
 
-    /** Space Grotesk (dibundel, OFL) — RASI. */
     SPACE_GROTESK,
 
-    /** Anton (dibundel, OFL) — PASAR. */
     ANTON,
 
-    /** Fraunces (dibundel, OFL) — SENYAP. */
     FRAUNCES,
 }
 
@@ -200,8 +119,6 @@ data class AppThemePalette(
     val hardShadow: Boolean,
     val flowField: Boolean,
     val displayFont: AppDisplayFont,
-    // --- Identitas STRUKTURAL v1.10.27 (invarian antar mode; mode
-    // hanya membalik luminans). Nilai dp/sp sebagai Int.
     val cornerCard: Int,
     val cornerTile: Int,
     val cornerChip: Int,
@@ -218,19 +135,15 @@ data class AppThemePalette(
     val sectionTitleSize: Int,
     val posterTitleSize: Int,
     val detailTitleSize: Int,
-    /** Letter-spacing label mono, persepuluh sp (13 = 1.3sp). */
     val labelLetterSpacingTenths: Int,
-    /** Letter-spacing judul display, persepuluh sp (boleh negatif). */
     val displayLetterSpacingTenths: Int,
     val cardBorderWidth: Int,
     val dividerThickness: Int,
-    /** Alpha divider, persen (8 = 0.08f; 100 = solid). */
     val dividerAlphaPercent: Int,
     val hardShadowPoster: Int,
     val hardShadowTile: Int,
     val hardShadowChip: Int,
     val glowElevation: Int,
-    /** Alpha glow Senja, persen. */
     val glowAlphaPercent: Int,
     val bodyFont: AppBodyFont,
     val labelFont: AppLabelFont,
@@ -241,84 +154,40 @@ data class AppThemePalette(
     val panelExitMs: Int,
     val tintMs: Int,
     val waveAmpMs: Int,
-    // --- Klaster bawah SLIM v1.10.29 (pilihan user dari POC
-    // sonara-slim-bottom-cluster-poc, varian Slim) + nav dibesarkan
-    // v1.10.30 (permintaan user 13:26 WIB): total 130dp).
-    // NILAI IDENTIK di ke-8 varian: identitas tema dibawa radius/
-    // border/glow/font, bukan tinggi klaster — tinggi klaster adalah
-    // keputusan global. Mode/theme invariance diperiksa harness130.
-    // Total tumpukan = wave + player + gap + nav + inset bawah.
-    /** Tinggi strip wave Garis Arus di bibir mini player. */
     val clusterWaveHeight: Int,
-    /** Tinggi kapsul mini player. */
     val clusterPlayerHeight: Int,
-    /** Diameter cover berputar mini player. */
     val clusterPlayerCover: Int,
-    /** Diameter tombol play oranye mini player. */
     val clusterPlayerAction: Int,
-    /** Ukuran sentuh tombol like/prev/next (≥40dp). */
     val clusterPlayerControl: Int,
-    /** Ikon skip prev/next mini player. */
     val clusterPlayerControlIcon: Int,
-    /** Ikon hati mini player. */
     val clusterPlayerLikeIcon: Int,
-    /** Ikon play/pause mini player. */
     val clusterPlayerPlayIcon: Int,
-    /** Ukuran judul lagu mini player, sp. */
     val clusterPlayerTitleSize: Int,
-    /** Ukuran nama artis mini player, sp. */
     val clusterPlayerArtistSize: Int,
-    /** Padding horizontal dalam kapsul mini player. */
     val clusterPlayerPaddingH: Int,
-    /** Jarak cover → kolom judul mini player. */
     val clusterPlayerGap: Int,
-    /** Tinggi kapsul navigasi. */
     val clusterNavHeight: Int,
-    /** Ikon item navigasi. */
     val clusterNavIcon: Int,
-    /** Ukuran label navigasi, sp. */
     val clusterNavLabelSize: Int,
-    /** Tinggi pill item navigasi di dalam kapsul. */
     val clusterNavItemHeight: Int,
-    /** Padding vertikal dalam kapsul navigasi. */
     val clusterNavPaddingV: Int,
-    /** Jarak antar-elemen tumpukan klaster bawah. */
     val clusterGap: Int,
-    /** Inset bawah setelah kapsul navigasi. */
     val clusterBottomInset: Int,
-    /** Tinggi chip status Jam ramping di atas klaster. */
     val clusterJamChipHeight: Int,
-    /** Jarak chip Jam → wave/klaster. */
     val clusterJamChipGap: Int,
-    /** Ikon broadcast di chip Jam. */
     val clusterJamChipIcon: Int,
-    // --- Identitas v1.10.37 (RASI/PASAR/SENYAP). Default = perilaku
-    // tema lama (semua treatment mati; cover detail = radius poster),
-    // supaya literal 8 varian lama tetap kompilasi tanpa diubah.
-    // Tema baru mengesetnya eksplisit via named arg. -1 pada
-    // cornerDetailCover berarti "ikut cornerPoster" (lihat toTokens).
     val cornerDetailCover: Int = -1,
-    /** Cincin orbit + titik mengorbit di sekeliling artwork (RASI). */
     val orbitRing: Boolean = false,
-    /** Latar dot-grid di belakang konten (RASI). */
     val dotGridBackground: Boolean = false,
-    /** Garis konektor konstelasi di belakang cover baris (RASI). */
     val constellationLines: Boolean = false,
-    /** Border + divider putus-putus (PASAR). */
     val dashedBorders: Boolean = false,
-    /** Kartu stub tiket: border putus-putus + notch (PASAR). */
     val ticketNotches: Boolean = false,
-    /** Stiker miring + stempel bundar di kartu poster (PASAR). */
     val stampBadge: Boolean = false,
-    /** Tanpa kartu/border/shadow — hanya whitespace + hairline (SENYAP). */
     val flatNoCards: Boolean = false,
-    /** Navigasi berupa tab teks bergaris bawah, tanpa kapsul (SENYAP). */
     val textTabNav: Boolean = false,
-    /** Numeral chart 01/02/… di samping baris lagu (SENYAP). */
     val chartNumerals: Boolean = false,
 )
 
-/** Palet lengkap 8 varian. Nilai 0xFF______ = ARGB penuh. */
 fun paletteFor(theme: AppThemeId, mode: AppThemeMode): AppThemePalette = when (theme) {
     AppThemeId.ARUS -> when (mode) {
         AppThemeMode.LIGHT -> AppThemePalette(
@@ -333,9 +202,6 @@ fun paletteFor(theme: AppThemeId, mode: AppThemeMode): AppThemePalette = when (t
             accentDark = 0xFFD63E1A,
             accentSoft = 0xFFFBE7D8,
             accentOnDark = 0xFFFF4E24,
-            // v1.10.40: tinta gelap tema sendiri (dulu putih 3.30:1
-            // di atas accentFill — semua pendamping AccentFill kini
-            // >= 5.37:1 di ARUS).
             onAccent = 0xFF1B1813,
             chrome = 0xFF1B1813,
             onChrome = 0xFFFFF9ED,
@@ -387,7 +253,6 @@ fun paletteFor(theme: AppThemeId, mode: AppThemeMode): AppThemePalette = when (t
             accentDark = 0xFFFF7A4D,
             accentSoft = 0xFF4A2C1C,
             accentOnDark = 0xFFFF4E24,
-            // v1.10.40: tinta gelap tema sendiri (dulu putih 3.30:1).
             onAccent = 0xFF1B1813,
             chrome = 0xFFFFF9ED,
             onChrome = 0xFF1B1813,
@@ -545,8 +410,6 @@ fun paletteFor(theme: AppThemeId, mode: AppThemeMode): AppThemePalette = when (t
             accentDark = 0xFF245BFF,
             accentSoft = 0xFFFFD9E2,
             accentOnDark = 0xFFFF3D68,
-            // v1.10.40: tinta gelap tema sendiri (dulu putih 3.43:1
-            // di atas accentFill — kini >= 5.41:1 di BLOK).
             onAccent = 0xFF131313,
             chrome = 0xFF131313,
             onChrome = 0xFFFFF1C9,
@@ -598,7 +461,6 @@ fun paletteFor(theme: AppThemeId, mode: AppThemeMode): AppThemePalette = when (t
             accentDark = 0xFF7C9EFF,
             accentSoft = 0xFF4A2330,
             accentOnDark = 0xFFFF3D68,
-            // v1.10.40: tinta gelap tema sendiri (dulu putih 3.43:1).
             onAccent = 0xFF131313,
             chrome = 0xFFFFF1C9,
             onChrome = 0xFF131313,
@@ -1346,13 +1208,6 @@ fun paletteFor(theme: AppThemeId, mode: AppThemeMode): AppThemePalette = when (t
 
 }
 
-/**
- * Palet seed GETAR: satu pasangan (fill luminous untuk dasar gelap /
- * isi tombol, deep untuk teks di atas dasar terang) per seed. Seed
- * berasal dari hash id lagu — stabil antar sesi, deterministik.
- * Pasangan deep diverifikasi harness kontras ≥ 4.5 di atas dasar
- * terang GETAR; fill ≥ 3.0 di atas dasar gelap + dengan teks tinta.
- */
 data class GetarSeed(val fill: Long, val deep: Long)
 
 val GETAR_SEEDS: List<GetarSeed> = listOf(
@@ -1368,19 +1223,16 @@ val GETAR_SEEDS: List<GetarSeed> = listOf(
     GetarSeed(fill = 0xFFFBBF24, deep = 0xFF854D0E),
 )
 
-/** Seed deterministik untuk satu id lagu (hashCode stabil di JVM). */
 fun getarSeedFor(trackId: String): GetarSeed {
     val idx = (trackId.hashCode() and 0x7fffffff) % GETAR_SEEDS.size
     return GETAR_SEEDS[idx]
 }
 
-/** Fase garis field (0..1) deterministik per seed — garis tidak kembar. */
 fun getarSeedPhase(trackId: String): Float {
     val h = trackId.hashCode() and 0x7fffffff
     return (h % 1000) / 1000f
 }
 
-/** Luminans relatif WCAG dari warna ARGB penuh (0xFF______). */
 fun relativeLuminance(argb: Long): Double {
     fun channel(shift: Int): Double {
         val c = ((argb shr shift) and 0xFF) / 255.0
@@ -1389,30 +1241,12 @@ fun relativeLuminance(argb: Long): Double {
     return 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
 }
 
-/** Rasio kontras WCAG antara dua warna ARGB penuh. */
 fun contrastRatio(a: Long, b: Long): Double {
     val la = relativeLuminance(a)
     val lb = relativeLuminance(b)
     return (maxOf(la, lb) + 0.05) / (minOf(la, lb) + 0.05)
 }
 
-/**
- * Pasangan warna cakram play mini player (v1.0.1) — (isi, ikon).
- *
- * Cakram selalu duduk di atas kapsul GELAP (StageBg, atau text bila
- * flatNoCards), jadi isinya harus kontras terhadap kapsul — bukan
- * terhadap background tema. Aturan dari token yang ada, tanpa warna
- * baru:
- * - flatNoCards (SENYAP, kedua mode): cakram = background, ikon =
- *   text. accentFill SENYAP == warna kapsul (kontras 1.00 — cakram
- *   tak terlihat sama sekali).
- * - Bila accentOnDark != accentFill (RASI Light, PASAR Light): cakram
- *   memakai accentOnDark, aksen untuk permukaan gelap. RASI Light
- *   accentFill #3157D5 hanya 2.86 terhadap stage.
- * - Ikon = onAccent, kecuali kontrasnya terhadap cakram < 3.0 (RASI
- *   Light: putih di #8AB4FF hanya 2.09) → pakai text.
- * 10 varian lain tidak berubah: pasangan == (accentFill, onAccent).
- */
 fun playDiscPair(p: AppThemePalette): Pair<Long, Long> {
     if (p.flatNoCards) return p.background to p.text
     val fill = if (p.accentOnDark != p.accentFill) p.accentOnDark else p.accentFill

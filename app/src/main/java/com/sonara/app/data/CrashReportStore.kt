@@ -9,16 +9,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/**
- * Crash reporter — pola yang terbukti di Widget Pet v2.2/v2.3.
- * Handler dipasang sebagai baris pertama di Application.onCreate.
- * Laporan ditulis sinkron ke filesDir + cacheDir (maks. 3 per lokasi),
- * dan diduplikasi ke SharedPreferences supaya satu kegagalan tulis
- * tidak menghilangkan satu-satunya salinan. MainActivity membaca
- * laporan SEBELUM setContent dan menampilkannya lewat AlertDialog
- * polos (tanpa Compose), supaya laporan tetap sampai walau
- * setContent-lah yang crash.
- */
 object CrashReportStore {
     private const val DIR_NAME = "crash-reports"
     private const val MARKER_NAME = "handler-installed.txt"
@@ -60,7 +50,6 @@ object CrashReportStore {
     }
 
     fun readLatest(context: Context): String? {
-        // SharedPreferences dulu (duplikat), lalu file terbaru.
         try {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val fromPrefs = prefs.getString(PREF_LAST_REPORT, null)

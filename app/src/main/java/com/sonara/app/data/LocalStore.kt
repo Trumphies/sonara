@@ -13,35 +13,19 @@ import javax.crypto.spec.GCMParameterSpec
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 
-/**
- * Penyimpanan lokal: SharedPreferences biasa untuk settings /
- * liked / playlist (JSON), dan [SecurePrefs] untuk nilai sensitif
- * yang dienkripsi AES/GCM dengan kunci di Android Keystore.
- * Tidak ada kredensial yang disimpan polos.
- */
 class LocalStore(context: Context) {
     private val prefs: SharedPreferences =
         context.getSharedPreferences("sonara", Context.MODE_PRIVATE)
     val secure = SecurePrefs(context)
 
-    /**
-     * Callback perubahan koleksi lokal (untuk sinkron cloud):
-     * (jenis, id yang berubah, id yang dihapus). SyncManager
-     * memasang ini; dibisukan saat SyncManager menerapkan data
-     * dari cloud (flag applyingRemote di sisinya).
-     */
     var onLibraryChanged: ((LibraryChangeKind, List<String>, List<String>) -> Unit)? = null
 
-    // ---- settings ----
+    var onAggregatesChanged: (() -> Unit)? = null
+
     var darkTheme: Boolean
         get() = prefs.getBoolean("dark_theme", true)
         set(v) = prefs.edit().putBoolean("dark_theme", v).apply()
 
-    // ---- tema (v1.10.26) ----
-    // Disimpan sebagai string ("arus"/"senja"/"blok"/"getar",
-    // "light"/"dark"); nilai tak dikenal dipetakan ke default saat
-    // dibaca (appThemeIdFromStorage/appThemeModeFromStorage). Kunci
-    // "dark_theme" lama TIDAK dipakai lagi (tidak pernah dibaca).
     var themeId: String
         get() = prefs.getString("theme_id", "arus") ?: "arus"
         set(v) = prefs.edit().putString("theme_id", v).apply()
@@ -49,7 +33,6 @@ class LocalStore(context: Context) {
         get() = prefs.getString("theme_mode", "light") ?: "light"
         set(v) = prefs.edit().putString("theme_mode", v).apply()
 
-    // ---- audio ----
     var audioQuality: AudioQuality
         get() = try {
             AudioQuality.valueOf(
@@ -61,17 +44,14 @@ class LocalStore(context: Context) {
         }
         set(v) = prefs.edit().putString("audio_quality", v.name).apply()
 
-    /** Fade keluar di akhir lagu, detik (0 = mati). Bukan crossfade dua player. */
     var crossfadeSeconds: Int
         get() = prefs.getInt("crossfade_seconds", 0)
         set(v) = prefs.edit().putInt("crossfade_seconds", v.coerceIn(0, 12)).apply()
 
-    /** Gapless: lagu berikut langsung jalan tanpa jeda/fade. */
     var gapless: Boolean
         get() = prefs.getBoolean("gapless", true)
         set(v) = prefs.edit().putBoolean("gapless", v).apply()
 
-    /** Lewati bagian sponsor/intro/outro (SponsorBlock, v1.0.3; default nyala). */
     var skipSponsoredSegments: Boolean
         get() = prefs.getBoolean("skip_sponsored_segments", true)
         set(v) = prefs.edit().putBoolean("skip_sponsored_segments", v).apply()
@@ -84,18 +64,12 @@ class LocalStore(context: Context) {
         get() = prefs.getString("last_queue", null)?.let { jsonToStrings(it) } ?: emptyList()
         set(v) = prefs.edit().putString("last_queue", stringsToJson(v)).apply()
 
-    // ---- terakhir diputar (v1.7) ----
-    // Lagu yang benar-benar diputar di perangkat ini, terbaru dulu,
-    // maks 20. Dipakai seksi "Terakhir diputar" di Koleksi — data
-    // nyata, bukan karangan: sebelum ada lagu yang diputar, kosong.
     fun recentTracks(): List<Track> {
         val raw = prefs.getString("recent_tracks", null) ?: return emptyList()
         return try {
             val arr = JSONArray(raw)
             (0 until arr.length()).mapNotNull { i ->
                 runCatching { trackFromJson(arr.getJSONObject(i)) }.getOrNull()
-                // v1.10.19: satu id satu baris (data tersimpan lama bisa
-                // mengandung id ganda) — key LazyColumn harus unik.
             }.distinctBy { it.id }
         } catch (_: Exception) {
             emptyList()
@@ -113,7 +87,6 @@ class LocalStore(context: Context) {
         onLibraryChanged?.invoke(LibraryChangeKind.RECENT, listOf(track.id), emptyList())
     }
 
-    /** Ganti seluruh riwayat (dipakai saat menerapkan data dari cloud). */
     fun setRecentTracks(tracks: List<Track>) {
         val kept = tracks.take(20)
         val arr = JSONArray()
@@ -126,12 +99,6 @@ class LocalStore(context: Context) {
         )
     }
 
-    // ---- cache durasi (v1.10.31, lokal saja, TIDAK disinkron) ----
-    // videoId -> durationMs yang sudah diketahui lewat lookupVideo
-    // (jalur feed tidak membawa durasi). Dipakai TrackDurations supaya
-    // kunjungan ulang menampilkan durasi tanpa request ulang. Format:
-    // array JSON pasangan [videoId, durationMs], urutan = tertua dulu,
-    // maks 500 (tertua dibuang). Hanya nilai > 0 yang disimpan.
     fun durationCache(): Map<String, Long> {
         val raw = prefs.getString("duration_cache_v1", null) ?: return emptyMap()
         return try {
@@ -158,15 +125,6 @@ class LocalStore(context: Context) {
         prefs.edit().putString("duration_cache_v1", arr.toString()).apply()
     }
 
-    // ---- hitungan putar (v1.10.16, lokal saja, TIDAK disinkron) ----
-    // "Terakhir diputar" lama tidak bisa dipakai untuk frekuensi:
-    // daftarnya dedup (satu lagu muncul sekali) dan tanpa timestamp.
-    // Karena itu hitungan dicatat terpisah di sini, HANYA saat lagu
-    // benar-benar mulai diputar (dipanggil berdampingan dengan
-    // addRecentTrack dari PlayerManager). Sebelum ada pemutaran
-    // yang tercatat, daftarnya kosong — UI menampilkan empty state
-    // jujur, bukan angka karangan. Format: {"id": {"count": N,
-    // "lastPlayedAt": ms, "track": {...}}}.
     fun recordPlay(track: Track) {
         val entries = readPlayLedger().toMutableList()
         val now = System.currentTimeMillis()
@@ -177,7 +135,6 @@ class LocalStore(context: Context) {
         } else {
             entries.add(PlayCount(track, 1, now))
         }
-        // Batasi ukuran prefs: simpan 200 teratas (hitungan, lalu terbaru).
         val kept = entries
             .sortedWith(
                 compareByDescending<PlayCount> { it.count }
@@ -187,7 +144,6 @@ class LocalStore(context: Context) {
         writePlayLedger(kept)
     }
 
-    /** Seluruh hitungan putar yang tercatat (belum diurutkan khusus). */
     fun playCounts(): List<PlayCount> = readPlayLedger()
 
     private fun readPlayLedger(): List<PlayCount> {
@@ -226,11 +182,6 @@ class LocalStore(context: Context) {
         prefs.edit().putString("play_counts_v1", obj.toString()).apply()
     }
 
-    // ---- riwayat pencarian (v1.10.16, lokal saja, TIDAK disinkron) ----
-    // Hanya query yang benar-benar dieksekusi/diketuk user; query
-    // pendek (< 2 karakter) tidak disimpan. Daftar dimanipulasi lewat
-    // fungsi murni addRecentSearchQuery (PlayStats.kt) supaya bisa
-    // diuji di JVM; di sini hanya persistensi JSON-nya.
     fun recentSearches(): List<String> {
         val raw = prefs.getString("recent_searches_v1", null) ?: return emptyList()
         return try {
@@ -259,7 +210,6 @@ class LocalStore(context: Context) {
         prefs.edit().remove("recent_searches_v1").apply()
     }
 
-    // ---- liked ----
     fun likedIds(): MutableSet<String> =
         prefs.getStringSet("liked_ids", emptySet())?.toMutableSet() ?: mutableSetOf()
 
@@ -271,10 +221,6 @@ class LocalStore(context: Context) {
 
     fun isLiked(id: String): Boolean = likedIds().contains(id)
 
-    // ---- disliked (detail lagu, tombol Dislike) ----
-    // Disimpan persisten supaya status Dislike tidak hilang saat ganti
-    // lagu; tidak dipakai untuk menyaring rekomendasi (tidak ada
-    // backend rekomendasi) — murni status lokal yang jujur.
     fun dislikedIds(): MutableSet<String> =
         prefs.getStringSet("disliked_ids", emptySet())?.toMutableSet() ?: mutableSetOf()
 
@@ -286,11 +232,6 @@ class LocalStore(context: Context) {
 
     fun isDisliked(id: String): Boolean = dislikedIds().contains(id)
 
-    // ---- liked (track lengkap) ----
-    // ID saja tidak cukup: tidak ada lagi sumber track yang bisa
-    // di-resolve dari ID. Karena itu lagu yang disukai disimpan
-    // LENGKAP (JSON) — "Disukai" tetap jalan untuk lagu
-    // YouTube Music / lokal.
     fun likedTracks(): List<Track> {
         val raw = prefs.getString("liked_tracks", null) ?: return emptyList()
         return try {
@@ -303,7 +244,6 @@ class LocalStore(context: Context) {
         }
     }
 
-    /** Suka / batal suka + simpan (atau hapus) track lengkapnya. */
     fun setLikedTrack(track: Track, liked: Boolean) {
         val set = likedIds()
         if (liked) set.add(track.id) else set.remove(track.id)
@@ -321,7 +261,6 @@ class LocalStore(context: Context) {
         onLibraryChanged?.invoke(LibraryChangeKind.LIKED, listOf(track.id), removed)
     }
 
-    /** Ganti seluruh lagu disukai sekaligus (dipakai saat pull dari cloud). */
     fun replaceLikedTracks(tracks: List<Track>) {
         val set = tracks.map { it.id }.toMutableSet()
         prefs.edit().putStringSet("liked_ids", set).apply()
@@ -331,11 +270,6 @@ class LocalStore(context: Context) {
         onLibraryChanged?.invoke(LibraryChangeKind.LIKED, tracks.map { it.id }, emptyList())
     }
 
-    // ---- disliked (track lengkap, v1.0.3) ----
-    // Cermin likedTracks, LOKAL SAJA (tidak disinkron ke cloud):
-    // lagu tidak disukai disimpan lengkap supaya daftar "Disliked"
-    // di Library tetap bisa ditampilkan + dipulihkan (un-dislike).
-    // Terbaru dulu (setDislikedTrack menaruh track baru di depan).
     fun dislikedTracks(): List<Track> {
         val raw = prefs.getString("disliked_tracks", null) ?: return emptyList()
         return try {
@@ -348,7 +282,6 @@ class LocalStore(context: Context) {
         }
     }
 
-    /** Tidak suka / batal tidak suka + simpan (atau hapus) track lengkapnya. */
     fun setDislikedTrack(track: Track, disliked: Boolean) {
         val set = dislikedIds()
         if (disliked) set.add(track.id) else set.remove(track.id)
@@ -363,9 +296,6 @@ class LocalStore(context: Context) {
         val arr = JSONArray()
         tracks.forEach { arr.put(trackToJson(it)) }
         prefs.edit().putString("disliked_tracks", arr.toString()).apply()
-        // Sengaja TIDAK memicu onLibraryChanged: daftar tidak disukai
-        // lokal saja, tidak pernah disinkron ke cloud (SyncManager
-        // tidak mengenal koleksi ini). UI membaca ulang dari store.
     }
 
     companion object {
@@ -390,8 +320,6 @@ class LocalStore(context: Context) {
         }
 
         fun trackFromJson(o: JSONObject): Track {
-            // Data lama dari sumber yang sudah tidak ada dipetakan ke
-            // YOUTUBE_MUSIC — track-nya tetap tampil, bukan crash.
             val source = try {
                 Source.valueOf(o.optString("source", "YOUTUBE_MUSIC"))
             } catch (_: IllegalArgumentException) {
@@ -422,7 +350,6 @@ class LocalStore(context: Context) {
         }
     }
 
-    // ---- playlist lokal (disimpan sebagai JSON array) ----
     fun playlists(): List<Playlist> {
         val raw = prefs.getString("playlists", null) ?: return emptyList()
         return try {
@@ -453,7 +380,6 @@ class LocalStore(context: Context) {
             arr.put(o)
         }
         prefs.edit().putString("playlists", arr.toString()).apply()
-        // Diff untuk sinkron: id yang isinya berubah + id yang dihapus.
         val oldById = old.associateBy { it.id }
         val newById = list.associateBy { it.id }
         val changed = list.filter { oldById[it.id] != it }.map { it.id }
@@ -463,10 +389,6 @@ class LocalStore(context: Context) {
         }
     }
 
-    // ---- cache track yang dikenal (snapshot dari cloud) ----
-    // Playlist dari perangkat lain menyimpan snapshot judul/artis;
-    // cache ini membuat lagu-lagunya tampil + bisa diputar di
-    // perangkat ini walau belum pernah diputar/disukai di sini.
     fun knownTracks(): List<Track> {
         val raw = prefs.getString("known_tracks", null) ?: return emptyList()
         return try {
@@ -490,8 +412,6 @@ class LocalStore(context: Context) {
         prefs.edit().putString("known_tracks", arr.toString()).apply()
     }
 
-    // ---- buku sinkron cloud (meta, tombstone, watermark) ----
-    // updatedAt per dokumen: {"liked": {docId: ms}, "playlists": {...}, "history": {...}}.
     fun syncMeta(): JSONObject {
         return try {
             JSONObject(prefs.getString("sync_meta_v1", null) ?: "{}")
@@ -504,7 +424,6 @@ class LocalStore(context: Context) {
         prefs.edit().putString("sync_meta_v1", meta.toString()).apply()
     }
 
-    /** Tombstone hapus eksplisit: {"liked": {docId: deletedAtMs}, ...}. */
     fun syncTombstones(): JSONObject {
         return try {
             JSONObject(prefs.getString("sync_tombstones_v1", null) ?: "{}")
@@ -517,14 +436,12 @@ class LocalStore(context: Context) {
         prefs.edit().putString("sync_tombstones_v1", tomb.toString()).apply()
     }
 
-    /** Watermark sinkron terakhir yang sukses (0 = belum pernah). */
     fun lastSyncAtMs(): Long = prefs.getLong("sync_last_at_ms", 0L)
 
     fun setLastSyncAtMs(v: Long) {
         prefs.edit().putLong("sync_last_at_ms", v).apply()
     }
 
-    /** UID akun yang datanya sedang disinkronkan (null = belum ada). */
     fun syncAccountUid(): String? = prefs.getString("sync_account_uid", null)
 
     fun setSyncAccountUid(uid: String?) {
@@ -546,7 +463,6 @@ class LocalStore(context: Context) {
         }
     }
 
-    // ---- artis yang diikuti (v1.10.21, LOKAL saja — tidak disinkron) ----
     fun followedArtists(): List<FollowedArtist> {
         val raw = prefs.getString("followed_artists_v1", null) ?: return emptyList()
         return try {
@@ -570,7 +486,6 @@ class LocalStore(context: Context) {
     fun isFollowing(key: String): Boolean =
         followedArtists().any { it.key == key }
 
-    /** Follow/unfollow satu artis; unfollow juga menghapus cache rilisannya. */
     fun setFollowedArtist(artist: FollowedArtist, followed: Boolean) {
         val current = followedArtists().toMutableList()
         current.removeAll { it.key == artist.key }
@@ -588,8 +503,6 @@ class LocalStore(context: Context) {
         if (!followed) removeFollowedReleaseCache(artist.key)
     }
 
-    // ---- cache rilisan artis diikuti (v1.10.21) ----
-    /** {kunci artis: (fetchedAtMs, daftar track snapshot)}. */
     fun followedReleaseCache(): Map<String, Pair<Long, List<Track>>> {
         val raw = prefs.getString("followed_releases_v1", null) ?: return emptyMap()
         return try {
@@ -633,7 +546,6 @@ class LocalStore(context: Context) {
         if (cache.remove(key) != null) saveFollowedReleaseCache(cache)
     }
 
-    // ---- posisi lanjut konten panjang (v1.10.21, lokal saja) ----
     private fun resumePositionsRaw(): JSONObject {
         return try {
             JSONObject(prefs.getString("resume_positions_v1", null) ?: "{}")
@@ -645,7 +557,6 @@ class LocalStore(context: Context) {
     fun resumePosition(trackId: String): Long =
         resumePositionsRaw().optLong(trackId, 0L)
 
-    /** Simpan posisi; cap 200 entri (yang paling lama dibuang). */
     fun saveResumePosition(trackId: String, ms: Long) {
         val obj = resumePositionsRaw()
         obj.remove(trackId)
@@ -666,9 +577,6 @@ class LocalStore(context: Context) {
         clearResumeSnapshot(trackId)
     }
 
-    // ---- cuplikan posisi-lanjut untuk rak "Keep listening" (v1.0.5, lokal saja) ----
-    // Peta {trackId: snapshot} — ditulis bersamaan dengan posisi (lihat
-    // saveResumeSnapshot), supaya rak bisa dirender tanpa menebak metadata.
     private fun resumeSnapshotsRaw(): JSONObject {
         return try {
             JSONObject(prefs.getString("resume_snapshots_v1", null) ?: "{}")
@@ -700,7 +608,6 @@ class LocalStore(context: Context) {
         return out
     }
 
-    /** Simpan posisi + cuplikan; cap 20 entri (yang terlama dibuang). */
     fun saveResumeSnapshot(track: Track, positionMs: Long, savedAtMs: Long) {
         saveResumePositionOnly(track.id, positionMs)
         val obj = resumeSnapshotsRaw()
@@ -742,7 +649,6 @@ class LocalStore(context: Context) {
         }
     }
 
-    // ---- acara podcast yang diikuti (v1.0.5, LOKAL saja — tidak disinkron) ----
     fun followedShows(): List<FollowedShow> {
         val raw = prefs.getString("followed_shows_v1", null) ?: return emptyList()
         return try {
@@ -768,7 +674,6 @@ class LocalStore(context: Context) {
     fun isFollowingShow(browseId: String): Boolean =
         followedShows().any { it.browseId == browseId }
 
-    /** Follow/unfollow satu acara; kunci = browseId MPSP…. */
     fun setFollowedShow(show: FollowedShow, followed: Boolean) {
         val current = followedShows().toMutableList()
         current.removeAll { it.key == show.key }
@@ -787,7 +692,6 @@ class LocalStore(context: Context) {
         prefs.edit().putString("followed_shows_v1", arr.toString()).apply()
     }
 
-    // ---- episode yang ditandai played (v1.0.5, lokal saja) ----
     fun playedEpisodeIds(): Set<String> {
         val raw = prefs.getString("played_episodes_v1", null) ?: return emptySet()
         return try {
@@ -802,7 +706,6 @@ class LocalStore(context: Context) {
 
     fun isEpisodePlayed(trackId: String): Boolean = trackId in playedEpisodeIds()
 
-    /** Tandai played / batalkan. Mark juga menghapus posisi-lanjut episode itu. */
     fun setPlayedEpisode(trackId: String, played: Boolean) {
         val current = playedEpisodeIds().toMutableSet()
         if (played) current.add(trackId) else current.remove(trackId)
@@ -816,15 +719,12 @@ class LocalStore(context: Context) {
         if (played) clearResumePosition(trackId)
     }
 
-    // ---- kecepatan putar (v1.0.5, lokal saja) ----
-    /** Rate default untuk lagu baru (persist, 1.0× bila belum diatur). */
     var defaultPlaybackRate: Float
         get() = prefs.getFloat("default_playback_rate", 1.0f)
             .takeIf { it in 0.5f..2.0f } ?: 1.0f
         set(v) = prefs.edit()
             .putFloat("default_playback_rate", v.coerceIn(0.5f, 2.0f)).apply()
 
-    /** Rate per-episode tersimpan (hanya konten panjang); null = belum diatur. */
     fun episodeSpeed(trackId: String): Float? {
         return try {
             val obj = JSONObject(prefs.getString("episode_speeds_v1", null) ?: "{}")
@@ -836,7 +736,6 @@ class LocalStore(context: Context) {
         }
     }
 
-    /** Simpan rate per-episode; cap 100 lagu (yang paling lama dibuang). */
     fun saveEpisodeSpeed(trackId: String, rate: Float) {
         val obj = try {
             JSONObject(prefs.getString("episode_speeds_v1", null) ?: "{}")
@@ -852,7 +751,6 @@ class LocalStore(context: Context) {
         prefs.edit().putString("episode_speeds_v1", obj.toString()).apply()
     }
 
-    // ---- lirik: edit lokal + offset timing + preferensi sumber (v1.0.4, lokal saja) ----
     private fun lyricsEditsRaw(): JSONObject {
         return try {
             JSONObject(prefs.getString("lyrics_edits_v1", null) ?: "{}")
@@ -861,14 +759,12 @@ class LocalStore(context: Context) {
         }
     }
 
-    /** Override edit lirik untuk satu lagu (null = belum pernah diedit). */
     fun lyricsEdit(trackId: String): LyricsEdit? {
         val raw = lyricsEditsRaw().optString(trackId)
         if (raw.isBlank()) return null
         return LyricsEditCodec.editFromJson(raw)
     }
 
-    /** Simpan override edit; cap 100 lagu (yang paling lama dibuang, pola resume positions). */
     fun saveLyricsEdit(trackId: String, edit: LyricsEdit) {
         val obj = lyricsEditsRaw()
         obj.remove(trackId)
@@ -888,11 +784,9 @@ class LocalStore(context: Context) {
         }
     }
 
-    /** Offset timing per-lagu (ms, 0 = tidak ada). */
     fun lyricsOffsetMs(trackId: String): Long =
         LyricsOffsetsCodec.fromJson(prefs.getString("lyrics_offsets_v1", null))[trackId] ?: 0L
 
-    /** Simpan offset per-lagu; 0 = hapus entrinya. */
     fun setLyricsOffsetMs(trackId: String, ms: Long) {
         val map = LyricsOffsetsCodec.fromJson(prefs.getString("lyrics_offsets_v1", null)).toMutableMap()
         val clamped = LyricsOffsetPolicy.clampOffset(ms)
@@ -900,22 +794,16 @@ class LocalStore(context: Context) {
         prefs.edit().putString("lyrics_offsets_v1", LyricsOffsetsCodec.toJson(map)).apply()
     }
 
-    /** Offset timing global untuk semua lagu (ms, 0 = tidak ada). */
     var globalLyricsOffsetMs: Long
         get() = LyricsOffsetPolicy.clampOffset(prefs.getLong("lyrics_offset_global_ms", 0L))
         set(v) = prefs.edit().putLong(
             "lyrics_offset_global_ms", LyricsOffsetPolicy.clampOffset(v),
         ).apply()
 
-    /** Preferensi sumber lirik: nama LyricsSource (AUTO default). */
     var lyricsSourcePref: String
         get() = prefs.getString("lyrics_source_pref", "AUTO") ?: "AUTO"
         set(v) = prefs.edit().putString("lyrics_source_pref", v).apply()
 
-    // ---- organisasi Koleksi: pin/folder/tag/auto-download (v1.0.6, lokal saja) ----
-    // TERPISAH dari model Playlist yang disinkron (pola cover v1.10.41):
-    // mengubah Playlist akan mengubah diff sinkron. State di sini
-    // tidak pernah disinkron ke cloud.
     fun playlistOrg(): LibraryOrg =
         LibraryOrgPolicy.orgFromJsonString(prefs.getString("playlist_org_v1", null))
 
@@ -923,7 +811,6 @@ class LocalStore(context: Context) {
         prefs.edit().putString("playlist_org_v1", LibraryOrgPolicy.orgToJsonString(org)).apply()
     }
 
-    /** Hapus state org milik playlist yang sudah tidak ada (dipanggil refresh Koleksi). */
     fun prunePlaylistOrg(liveIds: Collection<String>) {
         val org = playlistOrg()
         val live = liveIds.toSet()
@@ -936,10 +823,6 @@ class LocalStore(context: Context) {
         if (pruned != org) savePlaylistOrg(pruned)
     }
 
-    // ---- peristiwa putar untuk statistik "Your Year" (v1.0.6, lokal saja) ----
-    // play_counts_v1 tidak punya timestamp per putar, jadi peristiwa
-    // dicatat terpisah mulai versi ini. Statistik tahun hanya memakai
-    // peristiwa tercatat (label jujur di UI).
     fun playEvents(): List<PlayEvent> =
         PlayEvents.eventsFromJson(prefs.getString("play_events_v1", null))
 
@@ -949,9 +832,317 @@ class LocalStore(context: Context) {
             "play_events_v1",
             PlayEvents.eventsToJson(updated).toString(),
         ).apply()
+        savePlayActiveDays(playActiveDays() + PlayEvents.epochDay(event.atMs))
+        if (!ensureYearAggregateMigration()) {
+            saveYearAggregates(
+                YearAggregatesLogic.foldEvent(yearAggregates(), event),
+                notify = true,
+            )
+        }
     }
 
-    // ---- tugas unduhan (v1.0.6, lokal saja, tidak disinkron) ----
+
+    fun yearAggregates(): YearAggregates {
+        ensureYearAggregateMigration()
+        return YearAggregatesLogic.fromJson(prefs.getString("year_agg_v1", null))
+    }
+
+    private fun saveYearAggregates(agg: YearAggregates, notify: Boolean) {
+        prefs.edit().putString(
+            "year_agg_v1",
+            YearAggregatesLogic.toJson(agg).toString(),
+        ).apply()
+        if (notify) onAggregatesChanged?.invoke()
+    }
+
+    fun applyYearAggregatesFromCloud(agg: YearAggregates) {
+        ensureYearAggregateMigration()
+        val merged = YearAggregatesLogic.mergeMax(yearAggregates(), agg)
+        saveYearAggregates(merged, notify = false)
+    }
+
+    fun ensureYearAggregateMigration(): Boolean {
+        if (prefs.getBoolean("year_agg_migrated_v1", false)) return false
+        var agg = YearAggregates.EMPTY
+        for (event in playEvents()) {
+            agg = YearAggregatesLogic.foldEvent(agg, event)
+        }
+        agg = agg.copy(activeDays = agg.activeDays + playActiveDays())
+        prefs.edit()
+            .putString("year_agg_v1", YearAggregatesLogic.toJson(agg).toString())
+            .putBoolean("year_agg_migrated_v1", true)
+            .apply()
+        return true
+    }
+
+    fun unfoldYearAggregate(event: PlayEvent) {
+        val agg = YearAggregatesLogic.unfoldEvent(yearAggregates(), event)
+        saveYearAggregates(agg, notify = true)
+    }
+
+    fun clearYearAggregates() {
+        prefs.edit()
+            .remove("year_agg_v1")
+            .putLong("year_agg_cleared_at_ms", System.currentTimeMillis())
+            .apply()
+        onAggregatesChanged?.invoke()
+    }
+
+    fun yearAggregatesClearedAtMs(): Long =
+        prefs.getLong("year_agg_cleared_at_ms", 0L)
+
+    fun clearYearAggregatesClearedFlag() {
+        prefs.edit().remove("year_agg_cleared_at_ms").apply()
+    }
+
+    fun playActiveDays(): Set<Long> =
+        PlayEvents.activeDaysFromJson(prefs.getString("play_active_days_v1", null))
+
+    fun savePlayActiveDays(days: Set<Long>) {
+        prefs.edit().putString(
+            "play_active_days_v1",
+            PlayEvents.activeDaysToJson(days),
+        ).apply()
+    }
+
+    fun listeningStreak(nowMs: Long): StreakInfo {
+        val eventDays = playEvents().map { PlayEvents.epochDay(it.atMs) }.toSet()
+        return PlayEvents.streaksFromDays(playActiveDays() + eventDays, nowMs)
+    }
+
+
+    fun hiddenArtists(): Map<String, String> {
+        val raw = prefs.getString("hidden_artists_v1", null) ?: return emptyMap()
+        return try {
+            val obj = JSONObject(raw)
+            val out = LinkedHashMap<String, String>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val name = obj.optString(k)
+                if (k.isNotBlank()) out[k] = name
+            }
+            out
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    fun setHiddenArtist(artist: String, hidden: Boolean) {
+        val key = hiddenArtistKey(artist)
+        if (key.isEmpty()) return
+        val map = hiddenArtists().toMutableMap()
+        if (hidden) map[key] = displayArtist(artist) else map.remove(key)
+        val obj = JSONObject()
+        for ((k, v) in map) obj.put(k, v)
+        prefs.edit().putString("hidden_artists_v1", obj.toString()).apply()
+    }
+
+    fun isArtistHidden(artist: String): Boolean =
+        isArtistHidden(hiddenArtists().keys, artist)
+
+    fun notInterestedEntries(): List<NotInterestedEntry> {
+        val raw = prefs.getString("not_interested_v1", null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                runCatching {
+                    val o = arr.getJSONObject(i)
+                    NotInterestedEntry(
+                        trackId = o.getString("id"),
+                        artist = o.optString("artist"),
+                        atMs = o.optLong("at", 0L),
+                    )
+                }.getOrNull()
+            }.filter { it.trackId.isNotBlank() && it.atMs > 0L }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun setNotInterested(track: Track, on: Boolean) {
+        val current = notInterestedEntries().toMutableList()
+        current.removeAll { it.trackId == track.id }
+        if (on) {
+            current.add(
+                NotInterestedEntry(
+                    trackId = track.id,
+                    artist = track.artist,
+                    atMs = System.currentTimeMillis(),
+                ),
+            )
+        }
+        val arr = JSONArray()
+        for (e in current) {
+            arr.put(JSONObject().apply {
+                put("id", e.trackId)
+                put("artist", e.artist)
+                put("at", e.atMs)
+            })
+        }
+        prefs.edit().putString("not_interested_v1", arr.toString()).apply()
+    }
+
+    fun feedbackFilterState(nowMs: Long): FeedbackFilterState {
+        val ni = activeNotInterested(notInterestedEntries(), nowMs)
+        return FeedbackFilterState(
+            hiddenArtistKeys = hiddenArtists().keys,
+            hiddenTrackIds = ni.map { it.trackId }.toSet(),
+            notInterested = ni,
+        )
+    }
+
+    fun skipEvents(): List<SkipEvent> {
+        val raw = prefs.getString("skip_events_v1", null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                runCatching {
+                    val o = arr.getJSONObject(i)
+                    SkipEvent(
+                        trackId = o.getString("id"),
+                        atMs = o.optLong("at", 0L),
+                        positionMs = o.optLong("pos", 0L),
+                        durationMs = o.optLong("dur", 0L),
+                        manual = o.optBoolean("manual", true),
+                    )
+                }.getOrNull()
+            }.filter { it.trackId.isNotBlank() && it.atMs > 0L }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun recordSkipEvent(event: SkipEvent) {
+        val updated = recordSkipEvent(skipEvents(), event)
+        val arr = JSONArray()
+        for (e in updated) {
+            arr.put(JSONObject().apply {
+                put("id", e.trackId)
+                put("at", e.atMs)
+                put("pos", e.positionMs)
+                put("dur", e.durationMs)
+                put("manual", e.manual)
+            })
+        }
+        prefs.edit().putString("skip_events_v1", arr.toString()).apply()
+    }
+
+    fun tasteSeed(): TasteSeed? = tasteSeedFromJson(prefs.getString("taste_seed_v1", null))
+
+    fun saveTasteSeed(seed: TasteSeed) {
+        prefs.edit().putString("taste_seed_v1", tasteSeedToJson(seed)).apply()
+    }
+
+    fun clearTasteSeed() {
+        prefs.edit().remove("taste_seed_v1").apply()
+    }
+
+    var privateSession: Boolean
+        get() = prefs.getBoolean("private_session_v1", false)
+        set(v) = prefs.edit().putBoolean("private_session_v1", v).apply()
+
+    var autoplayEnabled: Boolean
+        get() = prefs.getBoolean("autoplay_enabled_v1", true)
+        set(v) = prefs.edit().putBoolean("autoplay_enabled_v1", v).apply()
+
+    fun clearTasteSignals(includeHistory: Boolean) {
+        val edit = prefs.edit()
+        edit.remove("hidden_artists_v1")
+        edit.remove("not_interested_v1")
+        edit.remove("skip_events_v1")
+        edit.remove("taste_seed_v1")
+        if (includeHistory) {
+            edit.remove("play_counts_v1")
+            edit.remove("play_events_v1")
+            edit.remove("recent_tracks")
+            edit.remove("play_active_days_v1")
+        }
+        edit.apply()
+        if (includeHistory) clearYearAggregates()
+    }
+
+    fun removePlayForTrack(trackId: String): Boolean {
+        val events = playEvents()
+        if (events.none { it.trackId == trackId } &&
+            playCounts().none { it.track.id == trackId }
+        ) return false
+        val (newEvents, newCounts) = removePlayForTrack(events, playCounts(), trackId)
+        val removedEvent = events.lastOrNull { it.trackId == trackId }
+        prefs.edit().putString(
+            "play_events_v1",
+            PlayEvents.eventsToJson(newEvents).toString(),
+        ).apply()
+        if (removedEvent != null) unfoldYearAggregate(removedEvent)
+        writePlayLedger(newCounts)
+        val recent = recentTracks().filterNot { it.id == trackId }
+        val arr = JSONArray()
+        recent.forEach { arr.put(trackToJson(it)) }
+        prefs.edit().putString("recent_tracks", arr.toString()).apply()
+        return true
+    }
+
+    fun localAutoplayInputs(nowMs: Long): AutoplayInputs {
+        val counts = playCounts()
+        val events = playEvents()
+        val liked = likedTracks()
+        val followed = followedArtists()
+        val filterState = feedbackFilterState(nowMs)
+        val lastByTrack = events.groupBy { it.trackId }
+            .mapValues { (_, list) -> list.maxOf { it.atMs } }
+        return AutoplayInputs(
+            dislikedTrackIds = dislikedIds(),
+            hiddenArtistKeys = filterState.hiddenArtistKeys,
+            hiddenTrackIds = filterState.hiddenTrackIds,
+            notInterestedTrackIds = filterState.hiddenTrackIds,
+            playedInLast24h = events.filter { nowMs - it.atMs < 24L * 3_600_000L }
+                .map { it.trackId }.toSet(),
+            likedIds = liked.map { it.id }.toSet(),
+            followedArtistKeys = followed.map { followKey(it.name, it.browseId) }.toSet(),
+            top20Artists = mostPlayedArtists(counts, 20).map { it.artist.lowercase() }.toSet(),
+            likedArtists = liked.map { displayArtist(it.artist).lowercase() }
+                .filter { it.isNotEmpty() }.toSet(),
+            unplayed30dIds = lastByTrack.filter { nowMs - it.value > 30L * 86_400_000L }.keys,
+            sessionSkippedTrackIds = emptySet(),
+            sessionSkippedArtists = emptySet(),
+            boostedArtists = emptySet(),
+        )
+    }
+
+    fun jamFilterInputs(nowMs: Long): JamFilterInputs {
+        val filterState = feedbackFilterState(nowMs)
+        val recentIds = playEvents().filter { nowMs - it.atMs < 24L * 3_600_000L }
+            .map { it.trackId }.toSet()
+        return JamFilterInputs(
+            dislikedTrackIds = dislikedIds(),
+            hiddenArtistKeys = filterState.hiddenArtistKeys,
+            hiddenTrackIds = filterState.hiddenTrackIds,
+            recentTrackIds = recentIds,
+        )
+    }
+
+    var yearCardDesign: YearCardDesign
+        get() = try {
+            YearCardDesign.valueOf(
+                prefs.getString("year_card_design_v1", YearCardDesign.POSTER.name)
+                    ?: YearCardDesign.POSTER.name,
+            )
+        } catch (_: Exception) {
+            YearCardDesign.POSTER
+        }
+        set(v) = prefs.edit().putString("year_card_design_v1", v.name).apply()
+
+    var lyricCardDesign: LyricCard.LyricCardDesign
+        get() = try {
+            LyricCard.LyricCardDesign.valueOf(
+                prefs.getString("lyric_card_design_v1", LyricCard.LyricCardDesign.GROTESQUE.name)
+                    ?: LyricCard.LyricCardDesign.GROTESQUE.name,
+            )
+        } catch (_: Exception) {
+            LyricCard.LyricCardDesign.GROTESQUE
+        }
+        set(v) = prefs.edit().putString("lyric_card_design_v1", v.name).apply()
+
     fun downloadTasks(): List<DownloadTasks.DownloadTask> =
         DownloadTasks.tasksFromJson(prefs.getString("download_tasks_v1", null))
 
@@ -962,10 +1153,6 @@ class LocalStore(context: Context) {
         ).apply()
     }
 
-    // ---- file lokal: override tag + folder SAF + sumber duplikat (v1.0.7, lokal saja) ----
-    // Override tag hanya mengubah TAMPILAN; file aslinya tidak pernah
-    // ditulis. Folder SAF = URI tree + izin persistable (diambil saat
-    // memilih di pemilih dokumen sistem).
     fun localTagOverrides(): Map<String, LocalTagOverride> =
         LocalFilesPolicy.overridesFromJson(prefs.getString("local_tag_overrides_v1", null))
 
@@ -1003,7 +1190,6 @@ class LocalStore(context: Context) {
         prefs.edit().putString("local_folders_v1", arr.toString()).apply()
     }
 
-    /** Folder sebagai entri (nama diturunkan dari URI tree). */
     fun localFolders(): List<LocalFolderEntry> =
         localFolderUris().map { uri ->
             LocalFolderEntry(uriString = uri, displayName = LocalFilesPolicy.folderDisplayName(uri))
@@ -1035,17 +1221,14 @@ class LocalStore(context: Context) {
         saveLocalPreferredSources(updated)
     }
 
-    /** Sembunyikan baris file yang hilang dari seksi musik lokal. */
     var hideMissingLocal: Boolean
         get() = prefs.getBoolean("hide_missing_local", false)
         set(v) = prefs.edit().putBoolean("hide_missing_local", v).apply()
 
-    // ---- layout Beranda + Koleksi (v1.0.7, lokal saja) ----
     var homeLayout: String
         get() = prefs.getString("home_layout", "editorial") ?: "editorial"
         set(v) = prefs.edit().putString("home_layout", v).apply()
 
-    // ---- tema kustom (v1.0.7, lokal saja; melapis tabel token) ----
     fun customThemeOverride(): CustomThemeOverride? =
         CustomThemePolicy.fromJson(prefs.getString("custom_theme_v1", null))
 
@@ -1058,13 +1241,6 @@ class LocalStore(context: Context) {
     }
 }
 
-/**
- * Token store terenkripsi: AES/GCM dengan kunci yang dibuat +
- * disimpan di Android Keystore (tidak pernah keluar dari perangkat).
- * Setara dengan yang dilakukan EncryptedSharedPreferences di
- * balik layar — ditulis langsung supaya tidak butuh library Tink
- * (tink-android tidak tersedia di cache / Maven).
- */
 class SecurePrefs(context: Context) {
     private val prefs: SharedPreferences =
         context.getSharedPreferences("sonara_secure", Context.MODE_PRIVATE)
@@ -1102,8 +1278,6 @@ class SecurePrefs(context: Context) {
                 .putString("$key:iv", Base64.encodeToString(iv, Base64.NO_WRAP))
                 .apply()
         } catch (e: Exception) {
-            // Keystore gagal (mis. perangkat tanpa Keystore): jangan
-            // simpan polos — nilai dianggap tidak tersimpan.
             throw IllegalStateException("Keystore unavailable: ${e.message}", e)
         }
     }

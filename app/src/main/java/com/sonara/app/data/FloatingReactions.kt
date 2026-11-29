@@ -1,49 +1,57 @@
 package com.sonara.app.data
 
-/**
- * Kebijakan murni (tanpa Android) untuk emoji reaksi Jam yang terbang
- * melintasi layar (v1.10.43, perilaku Pulse — BUKAN salinan aset/lagu
- * Pulse). Satu floater per event reaksi, didedupe berdasarkan kunci
- * node reaksi; tidak ada node RTDB baru, tidak ada perubahan payload.
- *
- * Pola Pulse yang ditiru: emoji muncul di dekat baris reaksi, naik
- * melintasi layar sambil sedikit bergeser horizontal + berotasi,
- * lalu memudar (~3 detik, sama dengan tampilan mengambang 10.17),
- * dan tidak pernah menghalangi sentuhan (overlay pass-through —
- * ditegakkan di lapisan UI, bukan di sini).
- */
+import kotlin.math.PI
+import kotlin.math.sin
 
-/** Satu emoji yang sedang terbang. [seed] in [0,1], deterministik dari kunci. */
+
 data class FloatingReaction(
     val key: String,
     val reactionId: String,
     val senderName: String,
     val bornAtMs: Long,
     val seed: Float,
+    val slot: Int = 0,
 )
 
-/** Batas floaters di layar — yang tertua dibuang dulu. */
-const val FLOATING_REACTION_MAX = 8
+const val FLOATING_BURST_SIZE = 14
 
-/** Masa hidup satu floater, ms — sama dengan tampilan mengambang 10.17. */
-const val FLOATING_REACTION_LIFETIME_MS = 3000L
+const val FLOATING_REACTION_MAX = 28
 
-/** Benih deterministik dari kunci reaksi, supaya posisi/rotasi stabil antar-render. */
+const val FLOATING_REACTION_LIFETIME_MS = 3500L
+
 fun floatingSeedFor(key: String): Float {
     val h = key.hashCode() and 0xFFFF
     return h / 65535f
 }
 
-/** Geser horizontal maksimum, dp — simetris, arah dari [seed]. */
-fun floatingDriftDp(seed: Float): Float = (seed * 2f - 1f) * 48f
+fun floatingSeedFor(key: String, slot: Int): Float {
+    val h = "$key#$slot".hashCode() and 0xFFFF
+    return h / 65535f
+}
 
-/** Rotasi akhir, derajat — simetris, arah dari [seed] (Pulse: 15 derajat). */
-fun floatingRotationDeg(seed: Float): Float = (seed * 2f - 1f) * 15f
+fun floatingDriftDp(seed: Float): Float = (seed * 2f - 1f) * 120f
 
-/** Fraksi lebar layar tempat floater muncul (Pulse: 15–85% lebar). */
+fun floatingRotationDeg(seed: Float): Float = (seed * 2f - 1f) * 40f
+
 fun floatingStartFraction(seed: Float): Float = 0.18f + seed * 0.64f
 
-/** Progres animasi 0..1 dari waktu lahir; dijepit di kedua ujung. */
+fun floatingBurstOffsetDp(slot: Int): Float = (slot - 6.5f) * 20f
+
+fun floatingWobbleDeg(seed: Float, progress: Float): Float {
+    val p = progress.coerceIn(0f, 1f)
+    val sign = if (seed < 0.5f) -1f else 1f
+    return sin(p.toDouble() * PI).toFloat() * 12f * sign
+}
+
+fun floatingPopScale(progress: Float): Float {
+    val p = progress.coerceIn(0f, 1f)
+    return when {
+        p < 0.10f -> 0.6f + (1.28f - 0.6f) * (p / 0.10f)
+        p < 0.22f -> 1.28f + (1f - 1.28f) * ((p - 0.10f) / 0.12f)
+        else -> 1f
+    }
+}
+
 fun floatingReactionProgress(nowMs: Long, bornAtMs: Long): Float {
     val elapsed = nowMs - bornAtMs
     if (elapsed <= 0L) return 0f
@@ -51,20 +59,24 @@ fun floatingReactionProgress(nowMs: Long, bornAtMs: Long): Float {
     return elapsed.toFloat() / FLOATING_REACTION_LIFETIME_MS.toFloat()
 }
 
-/** Buang floaters yang masa hidupnya habis (batas = persis lifetime). */
 fun pruneFloatingReactions(
     current: List<FloatingReaction>,
     nowMs: Long,
 ): List<FloatingReaction> =
     current.filter { nowMs - it.bornAtMs < FLOATING_REACTION_LIFETIME_MS }
 
-/**
- * Lahirkan floaters dari reaksi segar. Reaksi yang kuncinya sudah ada
- * di [current] dilewati (pengiriman ulang snapshot TIDAK boleh
- * memicu animasi kedua); kedaluwarsa dipangkas dulu; kelebihan dari
- * [max] membuang yang tertua. Bila [animate] false (reduced-motion),
- * daftar dikembalikan apa adanya — penelepon memakai badge statis.
- */
+fun dropOldestBursts(
+    floaters: List<FloatingReaction>,
+    max: Int,
+): List<FloatingReaction> {
+    var result = floaters
+    while (result.size > max && result.isNotEmpty()) {
+        val oldestKey = result.first().key
+        result = result.filter { it.key != oldestKey }
+    }
+    return result
+}
+
 fun spawnFloatingReactions(
     current: List<FloatingReaction>,
     fresh: List<JamReaction>,
@@ -77,15 +89,18 @@ fun spawnFloatingReactions(
     val pruned = pruneFloatingReactions(current, nowMs)
     val spawned = fresh
         .filter { reaction -> reaction.key !in existingKeys }
-        .map { reaction ->
-            FloatingReaction(
-                key = reaction.key,
-                reactionId = reaction.reactionId,
-                senderName = reaction.senderName,
-                bornAtMs = nowMs,
-                seed = floatingSeedFor(reaction.key),
-            )
+        .flatMap { reaction ->
+            (0 until FLOATING_BURST_SIZE).map { slot ->
+                FloatingReaction(
+                    key = reaction.key,
+                    reactionId = reaction.reactionId,
+                    senderName = reaction.senderName,
+                    bornAtMs = nowMs,
+                    seed = floatingSeedFor(reaction.key, slot),
+                    slot = slot,
+                )
+            }
         }
     if (spawned.isEmpty()) return pruned
-    return (pruned + spawned).takeLast(max)
+    return dropOldestBursts(pruned + spawned, max)
 }

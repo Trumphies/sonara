@@ -11,19 +11,6 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
 
-/**
- * Klien REST Firebase — TANPA Firebase SDK (build manual tanpa
- * Gradle). Hanya OkHttp + org.json, tanpa import Android apa pun,
- * supaya bentuk request-nya bisa diuji melawan stub HTTP lokal
- * di JVM biasa (lihat BUILD-v1.10.md).
- *
- * Endpoint yang dipakai (REST publik Firebase, stabil):
- * - Auth: Identity Toolkit signInWithIdp (tukar Google ID token
- *   → Firebase ID token + refresh token) dan Secure Token
- *   refresh (perbarui Firebase ID token).
- * - Data: Firestore REST v1 (list / patch upsert / delete /
- *   batchWrite), otorisasi Bearer Firebase ID token.
- */
 class FirebaseRest(
     private val http: OkHttpClient,
     private val apiKey: String,
@@ -34,21 +21,8 @@ class FirebaseRest(
 ) {
     class FirebaseException(message: String) : Exception(message)
 
-    /**
-     * Refresh token DITOLAK definitif oleh server (HTTP 400/401 dari
-     * endpoint Secure Token) — sesi tidak bisa dipulihkan; pemanggil
-     * BOLEH menghapus sesi tersimpan dan meminta login ulang.
-     * (v1.10.7: sebelumnya SEMUA kegagalan refresh diperlakukan
-     * sebagai sesi kedaluwarsa dan sesi dihapus — termasuk gagal
-     * jaringan sesaat — sehingga user harus login ulang terus.)
-     */
     class RefreshTokenInvalid(message: String) : Exception(message)
 
-    /**
-     * Kegagalan TRANSIEN saat refresh (jaringan putus, timeout,
-     * HTTP 5xx) — sesi TETAP tersimpan; pemanggil DILARANG
-     * menghapus sesi atau menampilkan "Session expired".
-     */
     class RefreshTransient(message: String, cause: Throwable? = null) : Exception(message, cause)
 
     data class FirebaseSession(
@@ -58,13 +32,10 @@ class FirebaseRest(
         val photoUrl: String,
         val idToken: String,
         val refreshToken: String,
-        /** Masa berlaku ID token dalam detik (dari server). */
         val expiresInSec: Long,
     )
 
-    /** Dokumen Firestore mentah: path penuh + field (format Firestore). */
     data class RawDocument(val name: String, val fields: JSONObject) {
-        /** ID dokumen = segmen terakhir path. */
         val docId: String get() = name.substringAfterLast("/")
     }
 
@@ -83,11 +54,6 @@ class FirebaseRest(
     }
 
     private fun patchJson(url: String, body: JSONObject, bearer: String? = null): JSONObject {
-        // v1.10.2: upsert dokumen Firestore HARUS PATCH. v1.10 memakai
-        // POST (via postJson) ke URL dokumen + updateMask.fieldPaths —
-        // server menolaknya dengan HTTP 400 "Unknown name
-        // updateMask.fieldPaths" karena field itu hanya ada di
-        // UpdateDocumentRequest (PATCH), bukan CreateDocumentRequest.
         val reqBuilder = Request.Builder()
             .url(url)
             .patch(body.toString().toRequestBody(jsonMedia))
@@ -123,15 +89,12 @@ class FirebaseRest(
                 .header("Authorization", "Bearer $bearer").build(),
         ).execute()
         resp.close()
-        // 404 = dokumen sudah tidak ada — dianggap sukses (idempotent).
         if (!resp.isSuccessful && resp.code != 404) {
             throw FirebaseException("HTTP ${resp.code} while deleting the document")
         }
     }
 
-    // ---- Auth -------------------------------------------------------
 
-    /** Tukar Google ID token → sesi Firebase (ID token + refresh token). */
     fun signInWithGoogleIdToken(googleIdToken: String): FirebaseSession {
         val body = JSONObject()
         body.put("postBody", "id_token=$googleIdToken&providerId=google.com")
@@ -153,24 +116,6 @@ class FirebaseRest(
         )
     }
 
-    /**
-     * Perbarui Firebase ID token memakai refresh token.
-     *
-     * Kontrak endpoint Secure Token (POST /v1/token?key=API_KEY,
-     * form-urlencoded): respons sukses membawa ID token baru di
-     * field `access_token` (field `id_token` HANYA fallback bila
-     * ada — respons resmi tidak menjaminnya; v1.10.7 membaca
-     * `id_token` saja sehingga SETIAP refresh mengembalikan token
-     * kosong dan Jam-start yang selalu force-refresh selalu gagal).
-     * Field `refresh_token` bisa berotasi; pemanggil memakai yang
-     * baru bila ada, atau mempertahankan yang lama bila kosong.
-     *
-     * Klasifikasi error (v1.10.7): HTTP 400/401 dari endpoint
-     * Secure Token = refresh token ditolak definitif
-     * ([RefreshTokenInvalid]); IOException / HTTP lain = transien
-     * ([RefreshTransient]). Pemanggil membedakan keduanya: hanya
-     * penolakan definitif yang boleh menghapus sesi tersimpan.
-     */
     fun refreshIdToken(refreshToken: String): FirebaseSession {
         val form = FormBody.Builder()
             .add("grant_type", "refresh_token")
@@ -187,9 +132,6 @@ class FirebaseRest(
         } catch (e: java.io.IOException) {
             throw RefreshTransient("Token refresh failed: no connection", e)
         }
-        // v1.10.8: ID token baru ada di `access_token`; `id_token`
-        // hanya fallback. Membaca `id_token` saja membuat refresh
-        // SELALU menghasilkan token kosong.
         val newIdToken = json.optString("access_token")
             .ifEmpty { json.optString("id_token") }
         return FirebaseSession(
@@ -203,16 +145,13 @@ class FirebaseRest(
         )
     }
 
-    // ---- Firestore --------------------------------------------------
 
     private fun documentsBase(): String =
         "$firestoreBaseUrl/v1/projects/$projectId/databases/(default)/documents"
 
-    /** Encode satu nilai query parameter (fieldPaths, pageToken). */
     private fun urlEncode(value: String): String =
         java.net.URLEncoder.encode(value, Charsets.UTF_8.name())
 
-    /** Daftar semua dokumen di koleksi `users/{uid}/{collection}`. */
     fun listDocuments(uid: String, collection: String, idToken: String): List<RawDocument> {
         val out = mutableListOf<RawDocument>()
         var pageToken: String? = null
@@ -230,14 +169,6 @@ class FirebaseRest(
         return out
     }
 
-    /**
-     * Upsert dokumen (PATCH membuat dokumen bila belum ada).
-     * [fields] dalam format nilai Firestore ({stringValue...}).
-     *
-     * v1.10.2: method HARUS PATCH — updateMask.fieldPaths hanya
-     * dikenal UpdateDocumentRequest. POST ke URL dokumen ditolak
-     * server dengan HTTP 400 (laporan HP v1.10.1).
-     */
     fun upsertDocument(
         uid: String,
         collection: String,
@@ -259,7 +190,6 @@ class FirebaseRest(
         delete("${documentsBase()}/users/$uid/$collection/$docId", idToken)
     }
 
-    /** Hapus banyak dokumen sekaligus (maks 500 per request; di-chunk 100). */
     fun deleteDocuments(uid: String, collection: String, docIds: List<String>, idToken: String) {
         for (chunk in docIds.chunked(100)) {
             val writes = JSONArray()
@@ -280,21 +210,13 @@ class FirebaseRest(
     }
 
     companion object {
-        /**
-         * Kode HTTP dari [FirebaseException] ("HTTP <kode>: ..."),
-         * atau null bila pesannya tidak membawa kode. Murni —
-         * dipakai pemanggil untuk membedakan 401 (token tidak
-         * berlaku → refresh + ulangi sekali) dari error lain.
-         */
         fun httpCodeOf(e: Exception): Int? {
             val m = Regex("HTTP (\\d+)").find(e.message.orEmpty()) ?: return null
             return m.groupValues.getOrNull(1)?.toIntOrNull()
         }
 
-        /** True bila [e] adalah FirebaseException dengan kode HTTP [code]. */
         fun isHttpCode(e: Exception, code: Int): Boolean = httpCodeOf(e) == code
 
-        // ---- Codec nilai Firestore ----
 
         fun stringField(v: String): JSONObject = JSONObject().put("stringValue", v)
 
@@ -330,7 +252,6 @@ class FirebaseRest(
             }
         }
 
-        // ---- Pembaca field (defensif: field hilang = default) ----
 
         fun fieldString(fields: JSONObject, name: String): String =
             fields.optJSONObject(name)?.optString("stringValue").orEmpty()
@@ -346,7 +267,6 @@ class FirebaseRest(
             return if (raw.isEmpty()) 0L else parseRfc3339(raw)
         }
 
-        /** Array of mapValue → daftar fields tiap elemen. */
         fun fieldMapList(fields: JSONObject, name: String): List<JSONObject> {
             val out = mutableListOf<JSONObject>()
             val values = fields.optJSONObject(name)

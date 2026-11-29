@@ -7,18 +7,6 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 
-/**
- * Download rekaman YouTube Music untuk didengar offline.
- *
- * Alur: resolve stream langsung (visionOS, Opus 251 / AAC 140 — sama
- * seperti pemutaran) → unduh bytes ke filesDir/downloads/<videoId>.webm
- * → simpan metadata di SharedPreferences (JSON). File yang sudah
- * diunduh diputar sebagai Track EXOPLAYER biasa dengan streamUrl
- * "file://..." — tidak butuh internet lagi.
- *
- * Bukan DRM bypass: yang diunduh adalah stream audio yang sama dengan
- * yang diputar; file hanya untuk pemakaian pribadi di perangkat ini.
- */
 class Downloads(
     private val context: Context,
     audioQuality: AudioQuality = AudioQuality.BEST,
@@ -56,7 +44,6 @@ class Downloads(
         }
     }
 
-    /** Daftar download sebagai Track yang langsung bisa diputar offline. */
     fun listTracks(): List<Track> = listEntries().map { e ->
         Track(
             id = "dl:${e.videoId}",
@@ -73,13 +60,10 @@ class Downloads(
     fun isDownloaded(videoId: String): Boolean =
         File(dir, "$videoId.webm").isFile
 
-    /** Berkas final satu unduhan (v1.0.6, dipakai DownloadManager). */
     fun fileFor(videoId: String): File = File(dir, "$videoId.webm")
 
-    /** Berkas parsial satu unduhan yang sedang berjalan (v1.0.6). */
     fun partFileFor(videoId: String): File = File(dir, "$videoId.part")
 
-    /** Catat satu entri yang sudah selesai diunduh (dedup per videoId). */
     fun addEntry(entry: Entry) {
         val kept = listEntries().filter { it.videoId != entry.videoId } + entry
         saveEntries(kept)
@@ -87,7 +71,6 @@ class Downloads(
 
     fun totalBytes(): Long = listEntries().sumOf { it.bytes }
 
-    /** Unduh satu track YTM. Dipanggil dari thread latar. */
     fun download(track: Track): Result<Entry> {
         val videoId = track.youtubeVideoId
             ?: return Result.failure(IllegalStateException("This song isn't from YouTube Music"))
@@ -137,7 +120,6 @@ class Downloads(
         }
     }
 
-    /** Hapus SEMUA unduhan (file + metadata). Dipakai Settings. */
     fun deleteAll() {
         for (entry in listEntries()) {
             runCatching { File(dir, "${entry.videoId}.webm").delete() }

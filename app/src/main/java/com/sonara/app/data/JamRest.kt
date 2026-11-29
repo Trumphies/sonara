@@ -9,39 +9,10 @@ import org.json.JSONTokener
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-/**
- * Klien REST Realtime Database — TANPA Firebase SDK (pola yang sama
- * dengan FirebaseRest v1.10). Hanya OkHttp + org.json, tanpa import
- * Android apa pun, supaya bentuk request + parsing SSE-nya bisa
- * diuji melawan stub HTTP lokal di JVM biasa (lihat BUILD-v1.10.6.md).
- *
- * Aturan keamanan server (sudah published di console, JANGAN diubah):
- * /jam/$code boleh dibaca/ditulis hanya bila auth != null. Karena
- * itu SETIAP request membawa `?auth=<Firebase ID token>`. Token
- * TIDAK PERNAH di-log.
- *
- * Endpoint REST RTDB yang dipakai:
- * - GET/PUT/PATCH/POST/DELETE <base>/jam/$code[...].json?auth=...
- *   (POST ke koleksi mengembalikan {"name": pushKey}).
- * - GET <base>/.info/serverTimeOffset.json?auth=... — DITOLAK server
- *   REST (HTTP 400 "Invalid token in path", terverifikasi dari VM
- *   22 Nov 2026, dengan maupun tanpa auth). getServerTimeOffset()
- *   selalu mengembalikan 0 bila endpoint ini gagal — offset 0
- *   adalah fallback yang didokumentasikan, bukan error.
- * - Streaming: GET <base>/jam/$code.json?auth=... dengan header
- *   `Accept: text/event-stream` (event put/patch/keep-alive/cancel).
- */
 class JamRest(
     private val http: OkHttpClient,
     private val sseHttp: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        // v1.10.12: readTimeout 45 detik, BUKAN 0 (tak terbatas).
-        // Sebelumnya soket half-open (NAT timeout, ganti WiFi→
-        // seluler, Doze) menggantung selamanya di readUtf8Line()
-        // tanpa pernah dihitung sebagai failure — polling fallback
-        // tidak pernah terpicu dan status tetap LIVE. 45 detik
-        // memberi ruang untuk keep-alive RTDB (~30 detik) tanpa
-        // false positive, tapi stall terdeteksi dalam ≤45 detik.
         .readTimeout(45, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
         .build(),
@@ -49,15 +20,8 @@ class JamRest(
 ) {
     class JamRestException(message: String, val code: Int = -1) : Exception(message)
 
-    /**
-     * Stream SSE tidak menerima byte apa pun dalam batas readTimeout
-     * (v1.10.12). Berbeda dari JamRestException: pemanggil
-     * (streamLoop) harus LANGSUNG masuk jalur polling, bukan
-     * menghitungnya sebagai satu failure biasa dari tiga.
-     */
     class SseStalledException : Exception("SSE stream stalled (no data within read timeout)")
 
-    /** Event SSE yang sudah diurai. `data` = nilai JSON apa pun (objek/skalar/null). */
     data class SseEvent(val kind: String, val path: String, val data: Any?)
 
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
@@ -78,7 +42,6 @@ class JamRest(
         return resp.code to text
     }
 
-    /** Baca satu node sesi. Null = node tidak ada (body "null" / 404). */
     fun getSessionJson(code: String, idToken: String): JSONObject? {
         val (status, text) = executeText(
             Request.Builder().url(sessionUrl(code, idToken)).get().build(),
@@ -90,7 +53,6 @@ class JamRest(
         return JSONObject(trimmed)
     }
 
-    /** Tulis SELURUH node sesi (dipakai saat create). */
     fun putSession(code: String, body: JSONObject, idToken: String) {
         val (status, text) = executeText(
             Request.Builder().url(sessionUrl(code, idToken))
@@ -100,7 +62,6 @@ class JamRest(
         if (!isOk(status)) throw JamRestException("HTTP $status while creating the session", status)
     }
 
-    /** PATCH dangkal pada satu path (mis. "jam/$code/state"). */
     fun patchNode(path: String, body: JSONObject, idToken: String) {
         val (status, _) = executeText(
             Request.Builder().url(nodeUrl(path, idToken))
@@ -110,7 +71,6 @@ class JamRest(
         if (!isOk(status)) throw JamRestException("HTTP $status while writing $path", status)
     }
 
-    /** Hapus satu path (presence saat leave). 404 = sudah tidak ada. */
     fun deleteNode(path: String, idToken: String) {
         val (status, _) = executeText(
             Request.Builder().url(nodeUrl(path, idToken)).delete().build(),
@@ -121,10 +81,6 @@ class JamRest(
         }
     }
 
-    /**
-     * Append satu item antrean (POST → push key server).
-     * Mengembalikan push key, atau "" bila server tidak mengembalikannya.
-     */
     fun postQueueItem(code: String, item: JSONObject, idToken: String): String {
         val (status, text) = executeText(
             Request.Builder().url(sessionUrl(code, idToken, "/queue"))
@@ -135,13 +91,6 @@ class JamRest(
         return runCatching { JSONObject(text).optString("name") }.getOrDefault("")
     }
 
-    /**
-     * Append satu item ke koleksi anak sesi (POST → push key server).
-     * Dipakai reaksi (v1.10.17, child "reactions") — jalur yang sama
-     * dengan antrean, di bawah rules /jam/$code yang sama (auth-only,
-     * tidak ada perubahan rules). Mengembalikan push key, atau ""
-     * bila server tidak mengembalikannya.
-     */
     fun postChildItem(code: String, child: String, item: JSONObject, idToken: String): String {
         val (status, text) = executeText(
             Request.Builder().url(sessionUrl(code, idToken, "/$child"))
@@ -152,11 +101,6 @@ class JamRest(
         return runCatching { JSONObject(text).optString("name") }.getOrDefault("")
     }
 
-    /**
-     * Offset jam server (ms). Endpoint .info DITOLAK REST API
-     * (terverifikasi 400) — kembalikan 0 untuk SEMUA kegagalan.
-     * Pemanggil TIDAK BOLEH menganggap 0 sebagai error.
-     */
     fun getServerTimeOffset(idToken: String): Long {
         return try {
             val (status, text) = executeText(
@@ -174,12 +118,10 @@ class JamRest(
         }
     }
 
-    // ---- Streaming (SSE) ------------------------------------------------
 
     @Volatile
     private var activeSseCall: okhttp3.Call? = null
 
-    /** Batalkan stream SSE yang sedang berjalan (dipanggil saat leave). */
     fun cancelStream() {
         try {
             activeSseCall?.cancel()
@@ -188,21 +130,6 @@ class JamRest(
         activeSseCall = null
     }
 
-    /**
-     * Buka stream SSE untuk satu node sesi dan teruskan event ke
-     * [onEvent]. FUNGSI INI MEMBLOKIR sampai stream berakhir (server
-     * menutup / koneksi putus / [cancelStream] dipanggil) atau
-     * terjadi error HTTP — pemanggil bertanggung jawab atas retry.
-     * [onConnected] dipanggil begitu respons HTTP sukses diterima
-     * (sebelum event pertama) supaya pemanggil bisa melaporkan
-     * status LIVE yang jujur. Event keep-alive diabaikan; event
-     * cancel/auth_revoked melempar JamRestException. Bila tidak ada
-     * byte selama readTimeout (45 detik), melempar
-     * [SseStalledException] — pemanggil harus fallback ke polling.
-     *
-     * RTDB mengirim event awal `put` path "/" berisi seluruh node,
-     * lalu `put`/`patch` per perubahan.
-     */
     fun streamSession(
         code: String,
         idToken: String,
@@ -240,17 +167,13 @@ class JamRest(
                 val line = try {
                     source.readUtf8Line()
                 } catch (e: java.net.SocketTimeoutException) {
-                    // v1.10.12: tidak ada byte dalam readTimeout —
-                    // soket stall. Bukan error biasa: lempar khusus
-                    // supaya streamLoop langsung fallback ke polling.
                     if (call.isCanceled()) return
                     throw SseStalledException()
                 } catch (e: IOException) {
                     if (call.isCanceled()) return
                     throw JamRestException("Stream read failed: ${e.message}")
-                } ?: break // EOF — server menutup stream
+                } ?: break 
                 if (line.isEmpty()) {
-                    // Baris kosong = akhir satu event.
                     if (eventKind.isNotEmpty() || dataLines.isNotEmpty()) {
                         dispatchSse(eventKind, dataLines.toString(), onEvent)
                     }
@@ -264,7 +187,7 @@ class JamRest(
                         if (dataLines.isNotEmpty()) dataLines.append('\n')
                         dataLines.append(line.removePrefix("data:").trim())
                     }
-                    line.startsWith(":") -> Unit // komentar SSE, abaikan
+                    line.startsWith(":") -> Unit 
                     else -> Unit
                 }
             }
@@ -279,12 +202,6 @@ class JamRest(
         onEvent(event)
     }
 
-    /**
-     * Parse SATU event SSE RTDB menjadi [SseEvent] (murni, tanpa I/O —
-     * bisa diuji di JVM biasa). keep-alive / jenis tak dikenal /
-     * kosong / JSON rusak -> null. cancel / auth_revoked -> throw
-     * [JamRestException] seperti perilaku stream lama.
-     */
     internal fun parseSseEvent(kind: String, dataText: String): SseEvent? {
         return when (kind) {
             "keep-alive" -> null
