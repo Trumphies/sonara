@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- FileProvider paths (v1.10.16): hanya cache kartu lirik. -->
 <paths>
     <cache-path name="lyric-cards" path="lyric-cards/" />
+    <cache-path name="stats-cards" path="stats-cards/" />
 </paths>
