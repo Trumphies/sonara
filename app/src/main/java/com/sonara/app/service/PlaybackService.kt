@@ -33,19 +33,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/**
- * Foreground service supaya audio ExoPlayer tetap jalan saat app
- * di-background.
- *
- * Notifikasi media (v1.6 dipoles): artwork lagu sebagai large icon,
- * judul + artis + sumber yang benar, kontrol prev/play/next/stop
- * yang berfungsi, dan update tepat saat ganti lagu ATAU play/pause
- * berubah. MediaSession framework (tanpa dependensi baru) memberi
- * kontrol media sistem: lockscreen, Bluetooth/AVRCP, dan tampilan
- * MediaStyle ringkas. Kalau izin notifikasi ditolak user, pemutaran
- * tetap jalan di dalam app (service tetap start, tapi notifikasi
- * tidak tampil).
- */
 class PlaybackService : Service() {
     companion object {
         const val CHANNEL_ID = "sonara_playback"
@@ -75,9 +62,6 @@ class PlaybackService : Service() {
             (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
                 .createNotificationChannel(channel)
         }
-        // MediaSession: kontrol dari lockscreen / headset / Bluetooth
-        // masuk lewat callback ini (jalur kedua selain tombol aksi
-        // notifikasi — keduanya memanggil PlayerManager yang sama).
         mediaSession = MediaSession(this, "SONARA").apply {
             setCallback(
                 object : MediaSession.Callback() {
@@ -136,10 +120,6 @@ class PlaybackService : Service() {
                 return START_NOT_STICKY
             }
         }
-        // Ikuti perubahan lagu + status putar: setiap ganti lagu atau
-        // toggle play/pause, session + notifikasi diperbarui. Sebelum
-        // v1.6, service hanya di-start ulang saat ganti lagu, jadi
-        // ikon play/pause notifikasi basi setelah toggle.
         if (!collecting && app != null) {
             collecting = true
             serviceScope.launch {
@@ -150,11 +130,6 @@ class PlaybackService : Service() {
                     .collect { (track, playing) ->
                         updateSession(track, playing)
                         refreshNotification(track, playing)
-                        // v1.10.17: widget home screen mengikuti state
-                        // yang sama (ganti lagu / play-pause). Suspend
-                        // di dalam collect yang sudah coroutine; gagal
-                        // = widget tetap di state terakhir, pemutaran
-                        // tidak terganggu.
                         runCatching { SonaraWidget.refresh(applicationContext) }
                     }
             }
@@ -162,22 +137,8 @@ class PlaybackService : Service() {
         if (!started) {
             try {
                 startForeground(NOTIFICATION_ID, buildNotification())
-                // v1.0.2: `started` HANYA setelah startForeground SUKSES.
-                // Sebelumnya flag ini disetel sebelum try, jadi sekali
-                // startForeground gagal (mis. pembatasan start FGS
-                // Android 12+ dari background), service berjalan TANPA
-                // status foreground dan tidak pernah mencoba lagi —
-                // gampang dibunuh sistem tanpa jejak. Kini gagal =
-                // tetap false + tercatat di logcat, dan start berikutnya
-                // (setiap ganti lagu / resume memanggil startService)
-                // mencoba lagi. Notifikasi tetap diposting lewat
-                // nm.notify di bawah (updateNotification) supaya kontrol
-                // tetap terlihat walau foreground belum berhasil.
                 started = true
             } catch (e: Exception) {
-                // Izin foreground service / notifikasi ditolak, atau
-                // start dari background ditolak sistem — lanjut tanpa
-                // notifikasi foreground, dengan jejak di logcat.
                 Log.w(
                     "PlaybackService",
                     "startForeground failed: ${e.message}",
@@ -199,7 +160,6 @@ class PlaybackService : Service() {
         return PendingIntent.getService(this, action.hashCode(), intent, flags)
     }
 
-    /** Metadata + state sesi media untuk kontrol sistem (lockscreen/BT). */
     private fun updateSession(track: Track?, playing: Boolean) {
         val session = mediaSession ?: return
         try {
@@ -283,7 +243,6 @@ class PlaybackService : Service() {
         return builder.build()
     }
 
-    /** Notifikasi ulang tanpa artwork (cepat, sinkron). */
     private fun updateNotification() {
         try {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -292,12 +251,6 @@ class PlaybackService : Service() {
         }
     }
 
-    /**
-     * Notifikasi ulang + muat artwork lagu aktif lewat cache Coil
-     * (sama dengan yang dipakai UI). Artwork dimuat sekali per URL;
-     * gagal dimuat = notifikasi tanpa artwork, pemutaran tidak
-     * terganggu.
-     */
     private fun refreshNotification(track: Track?, playing: Boolean) {
         updateNotification()
         val url = track?.imageUrl
