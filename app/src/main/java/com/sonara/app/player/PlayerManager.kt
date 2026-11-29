@@ -18,6 +18,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import com.sonara.app.data.Engine
+import com.sonara.app.data.JamFilterInputs
 import com.sonara.app.data.LocalStore
 import com.sonara.app.data.PlayEvent
 import com.sonara.app.data.PlaybackSpeedPolicy
@@ -28,8 +29,15 @@ import com.sonara.app.data.Source
 import com.sonara.app.data.SponsorBlockApi
 import com.sonara.app.data.SponsorSegment
 import com.sonara.app.data.StreamPrefetchCache
+import com.sonara.app.data.SkipEvent
 import com.sonara.app.data.Track
 import com.sonara.app.data.YoutubeMusicApi
+import com.sonara.app.data.computeTasteProfile
+import com.sonara.app.data.displayArtist
+import com.sonara.app.data.filterAndScoreAutoplay
+import com.sonara.app.data.followKey
+import com.sonara.app.data.shouldRecordManualSkip
+import com.sonara.app.data.whyReasonFor
 import com.sonara.app.data.decideSkip
 import com.sonara.app.data.filterRadioItems
 import com.sonara.app.data.needsRadioRefill
@@ -49,18 +57,6 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
-/**
- * Satu antrean, dua jalur putar — pola MixMusic.
- *
- * - Engine EXOPLAYER (Media3 native): stream langsung
- *   YouTube Music (player API visionOS, itag Opus 251 / AAC 140).
- * - Engine YOUTUBE: player resmi YouTube IFrame — HANYA fallback
- *   kalau stream langsung gagal.
- *
- * Error selalu jujur: pesan yang jelas + bisa coba lagi, bukan
- * diam-diam gagal. Setiap pemutaran YTM yang gagal di stream
- * langsung jatuh ke embed; kalau embed juga gagal, error tampil.
- */
 class PlayerManager(
     private val appContext: Context,
     private val store: LocalStore,
@@ -68,11 +64,6 @@ class PlayerManager(
 ) {
     enum class RepeatMode { OFF, ALL, ONE }
 
-    /**
-     * Undo lompatan SponsorBlock (v1.0.3): posisi SEBELUM lompat
-     * (detik) + lagu yang dilompati + batas waktu tampil chip.
-     * Tidak ada Snackbar di app ini — chip sementara di layar detail.
-     */
     data class SkipUndo(
         val trackId: String,
         val skippedFromSec: Double,
@@ -82,48 +73,27 @@ class PlayerManager(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    // Sleep timer (v1.10.6): berbunyi sekali -> pause. Timer sesi
-    // (tidak persisten antar-restart); memilih durasi baru memulai
-    // ulang. Berbasis jam dinding, tetap jalan walau lagu berganti.
     val sleepTimer = SleepTimer { pause() }
 
-    /** Sleep timer dalam menit; 0 = mati/batal. Memilih menit mematikan mode akhir-lagu. */
     fun setSleepTimer(minutes: Int) {
         _sleepEndOfTrack.value = false
         if (minutes <= 0) sleepTimer.cancel()
         else sleepTimer.start(scope, minutes * 60_000L)
     }
 
-    /** Epoch-ms saat sleep timer berbunyi, atau null bila tidak aktif. */
     val sleepTimerEndsAtMs: StateFlow<Long?> = sleepTimer.endsAtMs
 
-    /**
-     * Mode sleep timer "akhir lagu" (v1.0.5): berhenti saat lagu yang
-     * sedang berjalan berakhir natural (bukan berdasarkan jam dinding).
-     * Tetap terpasang walau lagu di-skip; hanya berbunyi sekali, lalu
-     * mati sendiri. Nonaktif selama sesi Jam (posisi/kontrol milik
-     * sesi) — gerbangnya di [onTrackEnded]. Memilih durasi menit
-     * menggantikan mode ini, dan sebaliknya.
-     */
     private val _sleepEndOfTrack = MutableStateFlow(false)
     val sleepEndOfTrack: StateFlow<Boolean> = _sleepEndOfTrack.asStateFlow()
 
-    /** Pasang mode akhir-lagu (menggantikan timer menit bila ada). */
     fun setSleepTimerEndOfTrack() {
         sleepTimer.cancel()
         _sleepEndOfTrack.value = true
     }
 
-    /** Kecepatan putar pilihan user (v1.0.5): default persist + rate per-episode. */
     private val _userPlaybackRate = MutableStateFlow(store.defaultPlaybackRate)
     val userPlaybackRate: StateFlow<Float> = _userPlaybackRate.asStateFlow()
 
-    /**
-     * Ubah kecepatan putar pilihan user: disimpan sebagai default,
-     * disimpan per-episode bila lagu berjalan tergolong konten panjang,
-     * dan langsung diterapkan — kecuali selama sesi Jam (rate milik
-     * sesi; UI kecepatan disembunyikan saat Jam aktif).
-     */
     fun setUserPlaybackRate(rate: Float) {
         val r = PlaybackSpeedPolicy.coerceRate(rate)
         _userPlaybackRate.value = r
@@ -162,30 +132,12 @@ class PlayerManager(
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
 
-    /**
-     * Jejak resolve stream lagu berjalan + stream terpilihnya
-     * (v1.0.3, sheet "Track info"): di-reset tiap startTrack, diisi
-     * saat resolve selesai (sukses/gagal). Stream null = lagu
-     * berjalan dari URL tersimpan / jalur embed (tidak ada info
-     * format langsung — sheet menampilkannya apa adanya).
-     */
     private val _resolveTrace = MutableStateFlow(ResolveTrace.EMPTY)
     val resolveTrace: StateFlow<ResolveTrace> = _resolveTrace.asStateFlow()
 
     private val _currentStream = MutableStateFlow<YoutubeMusicApi.YtmStream?>(null)
     val currentStream: StateFlow<YoutubeMusicApi.YtmStream?> = _currentStream.asStateFlow()
 
-    /**
-     * Antrean RADIO (v1.0.3) — daftar TERPISAH dari antrean user
-     * ([_queue]): lagu radio tidak pernah masuk antrean user, tidak
-     * pernah disimpan (saveQueue hanya menulis _queue), dan tidak
-     * pernah menyentuh matematika antrean/Jam. [_radioIndex] menunjuk
-     * lagu radio yang sedang diputar (-1 = belum ada); [_currentIndex]
-     * tetap menunjuk posisi terakhir di antrean user, supaya
-     * [next] selalu bisa mendahulukan lagu user yang belum diputar.
-     * Radio nonaktif selama Jam (JamSessionManager memanggil
-     * [clearRadio] saat sesi dimulai).
-     */
     private val _radioQueue = MutableStateFlow<List<Track>>(emptyList())
     val radioQueue: StateFlow<List<Track>> = _radioQueue.asStateFlow()
 
@@ -198,17 +150,86 @@ class PlayerManager(
     private val _radioSeed = MutableStateFlow<Track?>(null)
     val radioSeed: StateFlow<Track?> = _radioSeed.asStateFlow()
 
-    /** Generasi pengambilan radio — hasil fetch basi dibuang. */
     private var radioGeneration = 0
 
-    /** True bila pengambilan isi-ulang radio sedang berjalan. */
     private var radioRefillInFlight = false
 
-    /**
-     * Segmen SponsorBlock lagu berjalan (v1.0.3) + undo lompatan
-     * terakhir. Segmen di-fetch best-effort per lagu; kosong = tidak
-     * ada / toggle mati / tidak terjangkau — tidak ada perilaku skip.
-     */
+    private var jamPrivateOverride: Boolean? = null
+    private val _privateSession = MutableStateFlow(store.privateSession)
+    val privateSession: StateFlow<Boolean> = _privateSession.asStateFlow()
+
+    fun isPrivateSessionEffective(): Boolean = jamPrivateOverride ?: store.privateSession
+
+    fun setPrivateSession(on: Boolean) {
+        store.privateSession = on
+        refreshPrivateSessionFlow()
+    }
+
+    fun setJamPrivateOverride(on: Boolean?) {
+        jamPrivateOverride = on
+        refreshPrivateSessionFlow()
+    }
+
+    fun setPrivateSessionForCurrentContext(on: Boolean) {
+        if (jamActiveProvider()) jamPrivateOverride = on else store.privateSession = on
+        refreshPrivateSessionFlow()
+    }
+
+    private fun refreshPrivateSessionFlow() {
+        _privateSession.value = isPrivateSessionEffective()
+    }
+
+    private val _autoplayEnabled = MutableStateFlow(store.autoplayEnabled)
+    val autoplayEnabled: StateFlow<Boolean> = _autoplayEnabled.asStateFlow()
+
+    fun setAutoplayEnabled(on: Boolean) {
+        store.autoplayEnabled = on
+        _autoplayEnabled.value = on
+    }
+
+    private val _autoplayQueue = MutableStateFlow<List<Track>>(emptyList())
+    val autoplayQueue: StateFlow<List<Track>> = _autoplayQueue.asStateFlow()
+
+    private val _autoplayIndex = MutableStateFlow(-1)
+    val autoplayIndex: StateFlow<Int> = _autoplayIndex.asStateFlow()
+
+    private val _autoplaySeed = MutableStateFlow<Track?>(null)
+    val autoplaySeed: StateFlow<Track?> = _autoplaySeed.asStateFlow()
+
+    private val _autoplayReason = MutableStateFlow<String?>(null)
+    val autoplayReason: StateFlow<String?> = _autoplayReason.asStateFlow()
+
+    private var autoplayGeneration = 0
+    private var autoplayFetchInFlight = false
+
+    private val sessionSkippedTrackIds = HashSet<String>()
+    private val sessionSkippedArtists = HashSet<String>()
+
+    private val boostedArtists = HashSet<String>()
+
+    fun clearAutoplay() {
+        autoplayGeneration++
+        autoplayFetchInFlight = false
+        _autoplayQueue.value = emptyList()
+        _autoplayIndex.value = -1
+        _autoplaySeed.value = null
+        _autoplayReason.value = null
+    }
+
+    fun clearSessionTasteSignals() {
+        sessionSkippedTrackIds.clear()
+        sessionSkippedArtists.clear()
+        boostedArtists.clear()
+    }
+
+    fun jamFilterInputs(): JamFilterInputs =
+        store.jamFilterInputs(System.currentTimeMillis())
+
+    private fun radioHiddenFilter(): Pair<Set<String>, Set<String>> {
+        val fs = store.feedbackFilterState(System.currentTimeMillis())
+        return fs.hiddenArtistKeys to fs.hiddenTrackIds
+    }
+
     private val sponsorBlockApi = SponsorBlockApi()
 
     private val _segments = MutableStateFlow<List<SponsorSegment>>(emptyList())
@@ -230,48 +251,15 @@ class PlayerManager(
 
     private val ytmApi = YoutubeMusicApi()
 
-    /**
-     * True bila sesi Jam sedang aktif (v1.10.21, diisi
-     * SonaraApplication setelah Jam dibuat — player dibuat lebih
-     * dulu). Dipakai gerbang fitur yang milik sesi: posisi-lanjut
-     * podcast nonaktif selama Jam (posisi milik sesi).
-     */
     var jamActiveProvider: () -> Boolean = { false }
 
-    /** Epoch-ms simpan posisi-lanjut terakhir (polling 5 detik). */
     private var lastResumeSaveAtMs: Long = 0L
 
-    /**
-     * Cache prefetch stream tamu Jam (v1.10.15): 1 lagu ke depan,
-     * in-memory saja, TTL 5 menit (lihat StreamPrefetchCache).
-     * Diisi [prefetchStream] (hanya dipanggil JamSessionManager saat
-     * tamu mengikuti sesi); dikonsumsi [playYtmTrack] sebelum resolve
-     * — tamu tidak resolve ulang lagu yang sudah di-prefetch.
-     */
     private val prefetchCache = StreamPrefetchCache()
 
-    /**
-     * Resolve stream sekali-jalan per videoId (v1.10.35): prefetch
-     * tamu Jam + jalur putar berbagi SATU resolve yang sedang
-     * berjalan untuk lagu yang sama. Tanpa ini keduanya memulai
-     * rantai Go + Kotlin sendiri-sendiri di jaringan yang sama
-     * (traffic ganda, keduanya melambat) tepat saat lagu berganti.
-     * Entri dihapus dari map saat resolve-nya selesai (sukses/
-     * gagal); hasilnya Result — tidak pernah throw ke pemanggil.
-     * Hanya diakses dari coroutine IO (prefetch/putar); guard
-     * synchronized untuk pembuatan + penghapusan entri.
-     */
     private val inFlightResolves =
         mutableMapOf<String, Deferred<YoutubeMusicApi.ResolveOutcome>>()
 
-    /**
-     * Kembalikan resolve yang sedang berjalan untuk videoId ini,
-     * atau mulai satu bila belum ada. Pemanggil meng-await hasilnya;
-     * resolve yang sama tidak pernah dijalankan dua kali bersamaan.
-     * Varian detailed membawa jejak langkahnya (sheet Track info);
-     * [sharedResolve] adalah pembungkus Result-nya untuk pemanggil
-     * lama (prefetch Jam).
-     */
     private fun sharedResolveDetailed(
         videoId: String,
     ): Deferred<YoutubeMusicApi.ResolveOutcome> {
@@ -288,9 +276,6 @@ class PlayerManager(
                     )
                 }
             }
-            // Hapus dari map saat resolve-nya selesai (sukses/gagal/
-            // batal) — didaftarkan SETELAH pembuatan karena lambda di
-            // atas tidak boleh merujuk variabelnya sendiri.
             deferred.invokeOnCompletion {
                 synchronized(inFlightResolves) {
                     if (inFlightResolves[videoId] === deferred) {
@@ -306,21 +291,8 @@ class PlayerManager(
     private fun sharedResolve(videoId: String): Deferred<Result<YoutubeMusicApi.YtmStream>> =
         scope.async { sharedResolveDetailed(videoId).await().result }
 
-    /**
-     * Kecepatan putar ExoPlayer saat ini (v1.10.15) — SATU-SATUNYA
-     * titik kontrol rate. 1.0× normal; Jam tamu memakai 0.98×/1.02×
-     * untuk koreksi drift halus. Di luar Jam selalu 1.0× (di-reset
-     * di [startTrack], [stop], dan teardown Jam).
-     */
     private var playbackRate: Float = 1.0f
 
-    /**
-     * Ubah kecepatan putar (ExoPlayer `setPlaybackSpeed`). No-op bila
-     * nilainya sama — pemanggil Jam boleh memanggil tiap evaluasi
-     * ticker tanpa efek samping. Dipanggil dari thread Main (semua
-     * jalur Jam memanggilnya di Main); teardown Jam yang berjalan
-     * di IO mem-post lewat [mainHandler] di JamSessionManager.
-     */
     fun setPlaybackRate(rate: Float) {
         if (rate == playbackRate) return
         playbackRate = rate
@@ -332,42 +304,18 @@ class PlayerManager(
 
     fun currentPlaybackRate(): Float = playbackRate
 
-    /**
-     * Resolve stream lagu di background untuk dipakai SEBENTAR LAGI
-     * (prefetch tamu Jam, v1.10.15). Gagal diam-diam (log tidak
-     * ada — tanpa toast/snackbar): jalur resolve normal tetap
-     * menjadi jaring pengaman saat lagu itu benar-benar diputar.
-     * Tidak pernah dipanggil di luar sesi Jam tamu.
-     */
     fun prefetchStream(videoId: String) {
         if (videoId.isBlank()) return
         if (prefetchCache.isFresh(videoId, System.currentTimeMillis())) return
         scope.launch {
-            // v1.10.35: berbagi resolve yang sedang berjalan dengan
-            // jalur putar (single-flight) — tidak ada rantai ganda.
             val stream = sharedResolve(videoId).await().getOrNull() ?: return@launch
             prefetchCache.put(videoId, stream.url, stream.durationMs, System.currentTimeMillis())
         }
     }
 
-    /** True bila ada stream prefetch yang masih segar untuk videoId ini. */
     fun hasPrefetchedStream(videoId: String): Boolean =
         prefetchCache.isFresh(videoId, System.currentTimeMillis())
 
-    /**
-     * v1.0.2 background: player dibangun dengan wake mode + atribut
-     * audio media. WAKE_MODE_LOCAL = ExoPlayer memegang PARTIAL_WAKE_LOCK
-     * sendiri selama putar (izin WAKE_LOCK sudah dideklarasi) — CPU
-     * tidak tidur saat layar mati. Atribut USAGE_MEDIA + CONTENT_TYPE_MUSIC
-     * mengklasifikasikan stream sebagai musik untuk routing/fokus sistem.
-     * handleAudioFocus=false: fokus dikelola PlayerManager sendiri
-     * ([acquirePlaybackFocus]) supaya perlakuannya IDENTIK untuk jalur
-     * ExoPlayer dan jalur embed — fokus bawaan ExoPlayer hanya menutup
-     * jalur ExoPlayer, dan ducking internalnya akan dilawan applyVolume()
-     * yang menulis volume tiap 100ms. Becoming-noisy juga dimatikan di
-     * sini (setHandleAudioBecomingNoisy(false)) dan dimiliki PlayerManager
-     * lewat satu receiver — lagi-lagi supaya jalur embed ikut terjaga.
-     */
     private val exoPlayer: ExoPlayer = ExoPlayer.Builder(appContext)
         .setWakeMode(C.WAKE_MODE_LOCAL)
         .setAudioAttributes(
@@ -375,7 +323,7 @@ class PlayerManager(
                 .setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
                 .build(),
-            /* handleAudioFocus = */ false,
+             false,
         )
         .setHandleAudioBecomingNoisy(false)
         .build().apply {
@@ -390,11 +338,6 @@ class PlayerManager(
             override fun onIsPlayingChanged(playing: Boolean) {
                 if (activeEngine == Engine.EXOPLAYER) {
                     _isPlaying.value = playing
-                    // v1.10.12: ExoPlayer isPlaying=true hanya bila
-                    // playWhenReady + STATE_READY — inilah momen
-                    // audio benar-benar berbunyi (bukan janji
-                    // playExo). Jam host memakai ini sebagai
-                    // baseline publish ulang.
                     if (playing) {
                         onAudibleStart?.invoke(
                             _currentTrack.value?.id.orEmpty(),
@@ -409,11 +352,6 @@ class PlayerManager(
                     _isBuffering.value = false
                     _isPlaying.value = false
                     val track = _currentTrack.value
-                    // v1.10.1: stream yang mati DI AWAL lagu (URL
-                    // kedaluwarsa/ditolak — penyebab klasik teks
-                    // "source error") dicoba resolve ulang SEKALI
-                    // sebelum menyerah dengan pesan jujur. Error di
-                    // tengah lagu tidak di-retry otomatis.
                     if (track != null && track.youtubeVideoId != null &&
                         resolveRetryTrackId != track.id &&
                         exoPlayer.currentPosition < 2000
@@ -432,43 +370,12 @@ class PlayerManager(
     private var generation = 0
     private var embedWatchdog: Runnable? = null
 
-    /**
-     * Hook sinkron Jam (v1.10.12): dipanggil saat audio BENAR-BENAR
-     * mulai berbunyi untuk satu generasi lagu — ExoPlayer mencapai
-     * STATE_READY + playing, atau embed IFrame melapor playing.
-     * Berbeda dari StateFlow isPlaying yang di-set optimistis di
-     * playExo() SEBELUM buffering selesai (itulah yang membuat
-     * transisi READY tidak memicu emisi combine dan host tidak
-     * pernah mempublish ulang saat lagu benar-benar berbunyi).
-     * Dipasang/dilepas JamSessionManager hanya selama sesi host;
-     * null di luar sesi. Argumen: id track + nomor generasi
-     * startTrack (naik tiap lagu baru/replay — pemanggil
-     * men-dedup per generasi supaya satu lagu hanya memicu satu
-     * publish audible-start).
-     */
     var onAudibleStart: ((trackId: String, generation: Int) -> Unit)? = null
 
-    /**
-     * Hook akhir-natural lagu (v1.10.34): dipanggil dari
-     * [onTrackEnded] HANYA bila lagu benar-benar selesai sendiri
-     * (bukan pause manual, bukan repeat-one yang memutar ulang lagu
-     * yang sama). Dipakai JamSessionManager (host saja) untuk
-     * autoplay fallback saat antrean sesi kosong. Lagu yang
-     * berakhir diteruskan supaya host tahu apa yang baru selesai.
-     * Tidak pernah dipanggil untuk lagu lokal tanpa antrean Jam —
-     * pemanggil yang memutuskan (guard sesi + peran di sana).
-     */
     var onTrackEndedNatural: ((endedTrack: Track) -> Unit)? = null
 
-    /** Id track yang sudah memakai jatah re-resolve sekali (anti-loop). */
     private var resolveRetryTrackId: String? = null
 
-    /**
-     * Pesan error putar yang JUJUR dan spesifik (v1.10.1). Sebelumnya
-     * pesan mentah `PlaybackException.message` ditampilkan apa adanya
-     * — untuk kegagalan source, Media3 mengembalikan teks generik
-     * "Source error", itulah tulisan yang dilihat user di HP.
-     */
     private fun friendlyPlaybackError(error: PlaybackException): String {
         val raw = error.message ?: ""
         return when (error.errorCode) {
@@ -495,7 +402,6 @@ class PlayerManager(
         }
     }
 
-    /** Resolve ulang stream track yang gagal di awal lagu (sekali saja). */
     private fun retryResolve(track: Track, originalError: PlaybackException) {
         val videoId = track.youtubeVideoId ?: run {
             _error.value = friendlyPlaybackError(originalError)
@@ -527,10 +433,6 @@ class PlayerManager(
         }
     }
 
-    // ---- Audio focus + becoming-noisy (v1.0.2) ----
-    // Satu pemilik untuk kedua engine (lihat catatan di builder
-    // ExoPlayer di atas). Keputusan murni di AudioFocusPolicy;
-    // di sini hanya efeknya.
     private val audioManager: AudioManager by lazy {
         appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     }
@@ -581,15 +483,11 @@ class PlayerManager(
     private fun onAudioFocusChange(change: Int) {
         when (AudioFocusPolicy.actionFor(change, pausedByFocusLoss, focusDucked)) {
             AudioFocusPolicy.Action.PAUSE_PERMANENT -> {
-                // Kehilangan permanen: jeda + lepas fokus; gain
-                // berikutnya TIDAK boleh me-resume sendiri.
                 pausedByFocusLoss = false
                 pauseEngines()
                 releasePlaybackFocus()
             }
             AudioFocusPolicy.Action.PAUSE_TRANSIENT -> {
-                // Kehilangan sementara: jeda, tapi fokus + receiver
-                // dipertahankan supaya gain bisa me-resume.
                 pausedByFocusLoss = true
                 pauseEngines()
             }
@@ -612,7 +510,6 @@ class PlayerManager(
         }
     }
 
-    /** Headphone dicabut / audio jadi "noisy": jeda, kedua engine. */
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && _isPlaying.value) {
@@ -646,30 +543,17 @@ class PlayerManager(
         }
     }
 
-    // ---- Envelope volume: fade in/out (v1.6) ----
-    // fadeScale 0..1 dikalikan dengan volume dasar DAN skala crossfade
-    // di applyVolume() — satu-satunya tempat volume ExoPlayer ditulis.
-    // Dengan begitu fade hidup berdampingan dengan crossfade/gapless:
-    // crossfade tetap memudarkan akhir lagu, gapless tetap tanpa jeda
-    // (fade dilewati), dan fade-in melembutkan awal tiap lagu.
     private var fadeScale = 1f
     private var fadeGen = 0
     private var fadeRunnable: Runnable? = null
     private var lastEmbedVolume = -1
 
-    /** Satu-satunya penulis volume ExoPlayer. Embed hanya menerima volume dasar. */
     private fun applyVolume(crossfadeScale: Float = 1f) {
-        // v1.0.2: skala duck fokus ikut di sini (satu-satunya penulis
-        // volume) — ducking tidak dilawan polling 100ms.
         val exoScale = (_volume.value / 100f) * fadeScale * crossfadeScale.coerceIn(0f, 1f) * focusDuckScale
         try {
             exoPlayer.volume = exoScale
         } catch (_: Exception) {
         }
-        // IFrame YouTube mereset volume ke 100 saat onReady — envelope
-        // fade/crossfade tidak bisa diandalkan di jalur embed, jadi
-        // embed hanya menerima volume dasar (dikirim hanya saat berubah).
-        // Duck fokus ikut dihitung di sini supaya jalur embed ikut meredup.
         val embedPct = (_volume.value * focusDuckScale).toInt().coerceIn(0, 100)
         if (embedPct != lastEmbedVolume) {
             lastEmbedVolume = embedPct
@@ -677,7 +561,6 @@ class PlayerManager(
         }
     }
 
-    /** Fade masuk 300ms saat lagu mulai. Dilewati kalau gapless ON. */
     private fun startFadeIn() {
         cancelFade()
         if (store.gapless) {
@@ -707,7 +590,6 @@ class PlayerManager(
         mainHandler.postDelayed(step, 25)
     }
 
-    /** Fade keluar 150ms, lalu jeda betulan (pause manual). */
     private fun fadeOutThenPause() {
         cancelFade()
         val gen = ++fadeGen
@@ -742,16 +624,12 @@ class PlayerManager(
 
     init {
         embed.onState = { state ->
-            // Abaikan callback basi dari track sebelumnya.
             if (activeEngine == Engine.YOUTUBE) {
                 _isPlaying.value = state.playing
                 _positionMs.value = state.positionMs
                 if (state.durationMs > 0) _durationMs.value = state.durationMs
                 if (state.playing) {
                     cancelEmbedWatchdog()
-                    // v1.10.12: embed melapor playing = audio
-                    // benar-benar berbunyi (jalur fallback) — hook
-                    // audible-start yang sama dengan ExoPlayer.
                     onAudibleStart?.invoke(
                         _currentTrack.value?.id.orEmpty(),
                         generation,
@@ -772,16 +650,12 @@ class PlayerManager(
         restoreQueue()
     }
 
-    // ---- antrean ----
 
     fun playQueue(tracks: List<Track>, index: Int = 0) {
         if (tracks.isEmpty()) return
-        // Antrean eksplisit yang baru menggantikan radio basi (v1.0.3):
-        // radio milik seed lama tidak boleh mengalir di belakang
-        // antrean yang sengaja dipilih user.
         clearRadio()
-        // Setiap salinan yang masuk antrean diberi UID segar (kunci
-        // stabil drag-to-reorder) — lagu yang sama boleh muncul 2x.
+        clearAutoplay()
+        clearSessionTasteSignals()
         _queue.value = tracks.map {
             it.copy(queueUid = java.util.UUID.randomUUID().toString())
         }
@@ -802,12 +676,6 @@ class PlayerManager(
         }
     }
 
-    /**
-     * Tambah ke akhir antrean; mengembalikan SALINAN yang masuk
-     * antrean (queueUid segar — v1.10.18: JamSessionManager memetakan
-     * queueUid salinan ini ke push key antrean sesi, supaya state
-     * host membawa kunci lagu yang sedang diputar).
-     */
     fun addToQueue(track: Track): Track {
         val copy = track.copy(queueUid = java.util.UUID.randomUUID().toString())
         _queue.value = _queue.value + copy
@@ -815,11 +683,6 @@ class PlayerManager(
         return copy
     }
 
-    /**
-     * Tambah BANYAK lagu ke akhir antrean sekaligus (v1.10.21,
-     * aksi bulk multi-select): tiap salinan diberi UID segar, satu
-     * kali simpan. Mengembalikan jumlah yang ditambahkan.
-     */
     fun addTracksToQueue(tracks: List<Track>): Int {
         if (tracks.isEmpty()) return 0
         val copies = tracks.map {
@@ -854,22 +717,12 @@ class PlayerManager(
 
     fun clearQueue() {
         stop()
+        clearAutoplay()
         _queue.value = emptyList()
         _currentIndex.value = -1
         saveQueue()
     }
 
-    /**
-     * Hapus SATU salinan lagu dari antrean lokal berdasarkan videoId,
-     * TANPA PERNAH menyentuh lagu yang sedang berjalan (v1.10.18,
-     * dipakai JamSessionManager saat host menghapus item antrean
-     * sesi: hostQueueWatch sudah lebih dulu meng-append item itu ke
-     * antrean lokal, jadi menghapusnya dari RTDB saja tidak cukup —
-     * tanpa ini pemutar lokal tetap advance ke lagu yang dihapus
-     * dan menerbitkannya lagi ke tamu). Kandidat diutamakan SETELAH
-     * lagu berjalan, lalu sebelum; bila tidak ada salinan non-current,
-     * tidak terjadi apa-apa. True = satu salinan dihapus.
-     */
     fun removeQueuedByVideoId(videoId: String): Boolean {
         if (videoId.isBlank()) return false
         val list = _queue.value
@@ -881,14 +734,6 @@ class PlayerManager(
         return true
     }
 
-    /**
-     * Sisipkan kembali lagu yang dihapus ke posisi semula (Undo
-     * swipe-hapus, v1.10.16). Track yang sama mempertahankan
-     * queueUid-nya (copy() tidak mengganti identitas antrean),
-     * sehingga kunci LazyColumn tetap stabil. Indeks saat ini
-     * digeser bila sisipan berada di depannya — cerminan terbalik
-     * dari removeFromQueue.
-     */
     fun insertIntoQueue(index: Int, track: Track) {
         val list = _queue.value.toMutableList()
         val at = index.coerceIn(0, list.size)
@@ -938,20 +783,13 @@ class PlayerManager(
         }
     }
 
-    /** Putar ulang lagu yang sedang dipilih (tombol "Coba lagi" di UI). */
     fun retryCurrent() {
         val track = _currentTrack.value ?: return
         _error.value = null
         resolveRetryTrackId = null
-        // v1.10.1: paksa resolve stream BARU (URL lama dibuang — bisa
-        // jadi sudah kedaluwarsa); tidak auto-skip ke lagu lain.
-        // v1.10.3: copy ini (engine EXOPLAYER + streamUrl null) HARUS
-        // lewat guard startTrack → playYtmTrack; sebelum v1.10.3 ia
-        // jatuh langsung ke playExo dan gagal "Tidak ada stream".
         startTrack(track.copy(streamUrl = null))
     }
 
-    // ---- pemutaran ----
 
     fun playAt(index: Int) {
         val list = _queue.value
@@ -966,31 +804,23 @@ class PlayerManager(
     }
 
     fun pause() {
-        // Jeda oleh user (atau headphone dicabut): bukan jeda karena
-        // fokus — gain fokus berikutnya tidak boleh me-resume sendiri.
         pausedByFocusLoss = false
         pauseEngines()
         releasePlaybackFocus()
     }
 
-    /** Jeda mesinnya saja, tanpa mengubah kepemilikan fokus. */
     private fun pauseEngines() {
-        // v1.10.21: simpan posisi-lanjut SEBELUM jeda (bukan Jam).
         saveResumeForCurrent()
         _isPlaying.value = false
         when (activeEngine) {
             Engine.EXOPLAYER -> fadeOutThenPause()
-            Engine.YOUTUBE -> embed.pause() // IFrame mereset volume saat ready — fade tidak diandalkan
+            Engine.YOUTUBE -> embed.pause() 
             else -> Unit
         }
     }
 
     fun resume(track: Track? = _currentTrack.value) {
         if (track == null) return
-        // v1.0.2: resume (termasuk dari notifikasi lockscreen) harus
-        // memegang fokus + memastikan foreground service hidup — service
-        // bisa saja mati saat jeda panjang, dan resume tanpa FGS akan
-        // dibunuh begitu app di-background-kan lagi.
         acquirePlaybackFocus()
         when (activeEngine) {
             Engine.EXOPLAYER -> {
@@ -1010,12 +840,10 @@ class PlayerManager(
             return
         }
         if (!jamActiveProvider()) {
-            // Di luar Jam (v1.0.3): lagu user SELALU menang — maju
-            // ke lagu user berikutnya yang tidak masuk daftar tidak
-            // suka; radio hanya bila antrean user sudah habis; lalu
-            // Repeat ALL mengulang dari lagu user pertama yang boleh
-            // diputar. Lagu yang tidak disukai tidak pernah diputar
-            // lewat advance (ketuk eksplisit tetap menang — playAt).
+            if (manual) {
+                recordSkipForCurrent()
+                markAutoplaySkipIfCurrent()
+            }
             val list = _queue.value
             val nextUser = nextPlayableIndex(list.size, _currentIndex.value) {
                 store.isDisliked(list[it].id)
@@ -1038,11 +866,22 @@ class PlayerManager(
                     return
                 }
             }
+            if (_repeat.value == RepeatMode.OFF && _autoplayEnabled.value) {
+                val seedTrack = _currentTrack.value
+                if (seedTrack != null) {
+                    val nextAuto = _autoplayIndex.value + 1
+                    if (nextAuto in _autoplayQueue.value.indices) {
+                        playAutoplayAt(nextAuto)
+                        return
+                    }
+                    _isPlaying.value = false
+                    ensureAutoplayPick(seedTrack)
+                    return
+                }
+            }
             _isPlaying.value = false
             return
         }
-        // Jam: perilaku lama persis — antrean milik sesi, tanpa
-        // lompat-tidak-suka dan tanpa radio.
         val list = _queue.value
         if (list.isEmpty()) return
         val nextIndex = _currentIndex.value + 1
@@ -1064,19 +903,18 @@ class PlayerManager(
         if (prev >= 0) playAt(prev) else seekTo(0)
     }
 
-    // ---- radio (v1.0.3, NON-Jam) ----
 
-    /**
-     * Mulai radio dari [seed]: ambil lagu-lagu seperti seed dari
-     * /next (RD…), simpan TERPISAH dari antrean user. Seed-nya
-     * sendiri diputar bila belum sedang diputar (tidak me-restart
-     * lagu yang sedang bunyi); radio mengalir lewat [next] begitu
-     * antrean user habis. Selama Jam: no-op (UI menyembunyikan
-     * aksinya; sesi memiliki antrean).
-     */
-    fun startRadio(seed: Track) {
+    fun startRadioWithArtistBoost(seed: Track) {
+        startRadio(seed, boostArtist = true)
+    }
+
+    fun startRadio(seed: Track, boostArtist: Boolean = false) {
         if (jamActiveProvider()) return
         val seedVideoId = seed.youtubeVideoId?.takeIf { it.isNotBlank() } ?: return
+        if (boostArtist) {
+            val key = displayArtist(seed.artist).lowercase()
+            if (key.isNotEmpty()) boostedArtists.add(key)
+        }
         radioGeneration++
         val gen = radioGeneration
         _radioSeed.value = seed
@@ -1088,11 +926,13 @@ class PlayerManager(
             val result = ytmApi.fetchRadio(seedVideoId)
             val items = result.getOrNull() ?: emptyList()
             val disliked = store.dislikedIds()
-            val tracks = filterRadioItems(items, seedVideoId, disliked)
+            val (hiddenArtists, hiddenTracks) = radioHiddenFilter()
+            val tracks = filterRadioItems(items, seedVideoId, disliked, hiddenArtists, hiddenTracks)
                 .map { it.toTrack().copy(queueUid = java.util.UUID.randomUUID().toString()) }
+            val ordered = orderBoostedFirst(tracks)
             mainHandler.post {
                 if (gen != radioGeneration || !_radioActive.value) return@post
-                _radioQueue.value = tracks
+                _radioQueue.value = ordered
                 maybeRefillRadio()
             }
         }
@@ -1101,7 +941,6 @@ class PlayerManager(
         }
     }
 
-    /** Putar lagu radio di [index] (ketuk baris di seksi Radio). */
     fun playRadioAt(index: Int) {
         val list = _radioQueue.value
         if (index !in list.indices) return
@@ -1110,7 +949,6 @@ class PlayerManager(
         maybeRefillRadio()
     }
 
-    /** Hentikan radio sepenuhnya (dipakai UI, antrean baru, dan awal sesi Jam). */
     fun clearRadio() {
         radioGeneration++
         radioRefillInFlight = false
@@ -1120,13 +958,6 @@ class PlayerManager(
         _radioSeed.value = null
     }
 
-    /**
-     * Isi ulang radio bila sisa tinggal sedikit (v1.0.3): seed-nya
-     * lagu radio TERAKHIR (bukan seed awal) supaya radio mengalir
-     * terus; hasil disaring dari lagu yang sudah ada, yang tidak
-     * disukai, dan seed-nya. Best-effort: gagal = radio habis di
-     * lagu terakhir, tanpa error.
-     */
     private fun maybeRefillRadio() {
         if (!_radioActive.value || jamActiveProvider()) return
         val list = _radioQueue.value
@@ -1143,8 +974,11 @@ class PlayerManager(
                 val existing = list.mapNotNull { it.youtubeVideoId }.toSet()
                 val fresh = items.filter { it.videoId !in existing }
                 val disliked = store.dislikedIds()
-                val tracks = filterRadioItems(fresh, lastVideoId, disliked)
-                    .map { it.toTrack().copy(queueUid = java.util.UUID.randomUUID().toString()) }
+                val (hiddenArtists, hiddenTracks) = radioHiddenFilter()
+                val tracks = orderBoostedFirst(
+                    filterRadioItems(fresh, lastVideoId, disliked, hiddenArtists, hiddenTracks)
+                        .map { it.toTrack().copy(queueUid = java.util.UUID.randomUUID().toString()) },
+                )
                 mainHandler.post {
                     radioRefillInFlight = false
                     if (gen != radioGeneration || !_radioActive.value) return@post
@@ -1156,20 +990,138 @@ class PlayerManager(
         }
     }
 
-    /**
-     * Lagu [trackId] baru saja tidak disukai (v1.0.3): bila lagu itu
-     * sedang diputar di luar Jam, lewati ke lagu berikutnya (aturan
-     * [next] — lagu user menang, lalu radio). Selama Jam: tidak ada
-     * lompatan (antrean milik sesi).
-     */
     fun onTrackDisliked(trackId: String) {
         if (jamActiveProvider()) return
+        purgeFromStreamQueue(trackId)
         if (_currentTrack.value?.id == trackId) {
             next(manual = true)
         }
     }
 
-    /** Kembali ke posisi sebelum lompatan SponsorBlock terakhir (chip Undo). */
+    private fun purgeFromStreamQueue(trackId: String) {
+        val radio = _radioQueue.value
+        if (radio.any { it.id == trackId }) {
+            val removedAtOrBefore = radio.take((_radioIndex.value + 1).coerceIn(0, radio.size))
+                .count { it.id == trackId }
+            _radioQueue.value = radio.filterNot { it.id == trackId }
+            if (removedAtOrBefore > 0) {
+                _radioIndex.value = (_radioIndex.value - removedAtOrBefore).coerceAtLeast(-1)
+            }
+        }
+        val auto = _autoplayQueue.value
+        if (auto.any { it.id == trackId }) {
+            val removedAtOrBefore = auto.take((_autoplayIndex.value + 1).coerceIn(0, auto.size))
+                .count { it.id == trackId }
+            _autoplayQueue.value = auto.filterNot { it.id == trackId }
+            if (removedAtOrBefore > 0) {
+                _autoplayIndex.value = (_autoplayIndex.value - removedAtOrBefore).coerceAtLeast(-1)
+            }
+        }
+    }
+
+    private fun orderBoostedFirst(tracks: List<Track>): List<Track> {
+        if (boostedArtists.isEmpty()) return tracks
+        return tracks.sortedWith(
+            compareByDescending<Track> { displayArtist(it.artist).lowercase() in boostedArtists },
+        )
+    }
+
+
+    private fun recordSkipForCurrent() {
+        if (isPrivateSessionEffective()) return
+        val track = _currentTrack.value ?: return
+        val pos = _positionMs.value
+        if (!shouldRecordManualSkip(pos)) return
+        val dur = _durationMs.value.takeIf { it > 0 } ?: track.durationMs
+        runCatching {
+            store.recordSkipEvent(
+                SkipEvent(track.id, System.currentTimeMillis(), pos, dur, true),
+            )
+        }
+    }
+
+    private fun markAutoplaySkipIfCurrent() {
+        val idx = _autoplayIndex.value
+        val list = _autoplayQueue.value
+        if (idx !in list.indices) return
+        val track = list[idx]
+        if (_currentTrack.value?.id != track.id) return
+        sessionSkippedTrackIds.add(track.id)
+        val key = displayArtist(track.artist).lowercase()
+        if (key.isNotEmpty()) sessionSkippedArtists.add(key)
+    }
+
+    fun playAutoplayAt(index: Int) {
+        val list = _autoplayQueue.value
+        if (index !in list.indices) return
+        _autoplayIndex.value = index
+        startTrack(list[index])
+        maybePrefetchAutoplay()
+    }
+
+    private fun ensureAutoplayPick(seedTrack: Track) {
+        if (autoplayFetchInFlight || jamActiveProvider()) return
+        val videoId = seedTrack.youtubeVideoId?.takeIf { it.isNotBlank() } ?: return
+        autoplayFetchInFlight = true
+        val gen = ++autoplayGeneration
+        scope.launch {
+            val items = runCatching { ytmApi.fetchRadio(videoId) }
+                .getOrNull()?.getOrNull() ?: emptyList()
+            val now = System.currentTimeMillis()
+            val base = store.localAutoplayInputs(now).copy(
+                sessionSkippedTrackIds = sessionSkippedTrackIds.toSet(),
+                sessionSkippedArtists = sessionSkippedArtists.toSet(),
+                boostedArtists = boostedArtists.toSet(),
+            )
+            val picked = filterAndScoreAutoplay(
+                items.map { it.toTrack().copy(queueUid = java.util.UUID.randomUUID().toString()) },
+                seedTrack,
+                base,
+            ).firstOrNull()
+            val reason = picked?.let { whyReasonForPick(it) }
+            mainHandler.post {
+                autoplayFetchInFlight = false
+                if (gen != autoplayGeneration || picked == null) return@post
+                _autoplayQueue.value = _autoplayQueue.value + picked
+                if (_autoplaySeed.value == null) _autoplaySeed.value = seedTrack
+                _autoplayReason.value = reason
+                val cur = _currentTrack.value
+                if (cur?.id == seedTrack.id && !_isPlaying.value &&
+                    _autoplayIndex.value == -1
+                ) {
+                    playAutoplayAt(_autoplayQueue.value.lastIndex)
+                }
+            }
+        }
+    }
+
+    private fun maybePrefetchAutoplay() {
+        if (!_autoplayEnabled.value || jamActiveProvider()) return
+        val list = _autoplayQueue.value
+        val remaining = list.size - (_autoplayIndex.value + 1)
+        if (remaining > 0 || autoplayFetchInFlight) return
+        val last = list.lastOrNull() ?: return
+        ensureAutoplayPick(last)
+    }
+
+    private fun whyReasonForPick(track: Track): String? {
+        val now = System.currentTimeMillis()
+        val fs = store.feedbackFilterState(now)
+        val profile = computeTasteProfile(
+            store.playCounts(), store.playEvents(), store.likedTracks(),
+            store.followedArtists(), store.recentSearches(), store.tasteSeed(),
+            fs.hiddenArtistKeys, fs.notInterested, now,
+        )
+        val lastPlayed = store.playEvents().groupBy { it.trackId }
+            .mapValues { (_, list) -> list.maxOf { it.atMs } }
+        val followedKeys = store.followedArtists()
+            .map { followKey(it.name, it.browseId) }.toSet()
+        return whyReasonFor(
+            track, profile.artistPlays, profile.trackPlays,
+            followedKeys, store.likedIds(), lastPlayed, now,
+        )
+    }
+
     fun undoLastSkip() {
         val undo = _skipUndo.value ?: return
         if (_currentTrack.value?.id != undo.trackId) return
@@ -1182,7 +1134,6 @@ class PlayerManager(
         clearSkipUndo()
     }
 
-    /** Hapus chip Undo (dipakai setelah undo / kedaluwarsa 6 detik). */
     fun clearSkipUndo() {
         _skipUndo.value = null
         skipUndoTimeout?.let { mainHandler.removeCallbacks(it) }
@@ -1196,8 +1147,6 @@ class PlayerManager(
             else -> Unit
         }
         _positionMs.value = positionMs
-        // v1.10.21: seek sengaja ke < 10 detik menghapus posisi
-        // tersimpan (bukan Jam — posisi milik sesi).
         if (positionMs < RESUME_MIN_POSITION_MS && !jamActiveProvider()) {
             _currentTrack.value?.let { track ->
                 runCatching { store.clearResumePosition(track.id) }
@@ -1212,14 +1161,11 @@ class PlayerManager(
     }
 
     fun stop() {
-        // v1.10.21: simpan posisi-lanjut SEBELUM state dibersihkan.
         saveResumeForCurrent()
         generation++
         cancelFade()
         fadeScale = 1f
         cancelEmbedWatchdog()
-        // v1.10.15: rate koreksi Jam tidak boleh bocor ke pemutaran
-        // berikutnya — lagu baru selalu mulai 1.0×.
         setPlaybackRate(1.0f)
         try {
             exoPlayer.stop()
@@ -1230,7 +1176,6 @@ class PlayerManager(
         _isPlaying.value = false
         _positionMs.value = 0
         _currentTrack.value = null
-        // v1.0.2: stop melepas fokus + receiver dan mereset state duck.
         pausedByFocusLoss = false
         focusDucked = false
         focusDuckScale = 1f
@@ -1250,17 +1195,12 @@ class PlayerManager(
         embed.destroy()
     }
 
-    // ---- internal ----
 
     private fun startTrack(track: Track) {
         generation++
         val gen = generation
         cancelEmbedWatchdog()
         resolveRetryTrackId = null
-        // v1.10.15: lagu baru selalu mulai 1.0× — rate koreksi drift
-        // Jam milik lagu SEBELUMNYA, tidak boleh terbawa.
-        // v1.0.5: rate awal = rate efektif user (per-episode/default),
-        // kecuali selama Jam (rate milik sesi → 1.0×, drift yang mengatur).
         setPlaybackRate(
             PlaybackSpeedPolicy.effectiveStartRate(
                 jamActive = jamActiveProvider(),
@@ -1272,22 +1212,16 @@ class PlayerManager(
                 defaultRate = _userPlaybackRate.value,
             ),
         )
-        // v1.10.21: timer simpan posisi-lanjut mulai lagi per lagu.
         lastResumeSaveAtMs = 0L
         _error.value = null
         _currentTrack.value = track
         _positionMs.value = 0
         _durationMs.value = track.durationMs
         _isBuffering.value = true
-        // v1.0.3: info lagu baru = info lagu baru — jejak resolve,
-        // stream, segmen, dan undo lompatan lagu sebelumnya dibuang.
         _resolveTrace.value = ResolveTrace.EMPTY
         _currentStream.value = null
         _segments.value = emptyList()
         clearSkipUndo()
-        // v1.0.3: segmen SponsorBlock di-fetch best-effort per lagu
-        // (hanya bila toggle nyala + ada videoId); kosong = tidak
-        // ada perilaku skip. Fetch berjalan paralel dengan resolve.
         val videoIdForSegments = track.youtubeVideoId?.takeIf { it.isNotBlank() }
         if (store.skipSponsoredSegments && videoIdForSegments != null) {
             scope.launch {
@@ -1299,49 +1233,32 @@ class PlayerManager(
                 }
             }
         }
-        // "Terakhir diputar" (Koleksi, v1.7): catat lagu yang
-        // benar-benar mulai diputar — terbaru dulu, maks 20.
-        runCatching { store.addRecentTrack(track) }
-        // v1.10.16: hitungan putar untuk "Most played" — dicatat di
-        // titik yang sama (lagu benar-benar mulai diputar), lokal
-        // saja, tidak disinkron.
-        runCatching { store.recordPlay(track) }
-        // v1.0.6: peristiwa putar bertimestamp untuk statistik "Your
-        // Year" — titik yang sama dengan recordPlay (lagu benar-benar
-        // mulai diputar), lokal saja, tidak disinkron.
-        runCatching {
-            store.recordPlayEvent(
-                PlayEvent(
-                    trackId = track.id,
-                    atMs = System.currentTimeMillis(),
-                    durationMs = track.durationMs,
-                    title = track.title,
-                    artist = track.artist,
-                    imageUrl = track.imageUrl,
-                ),
-            )
+        if (!isPrivateSessionEffective()) {
+            runCatching { store.addRecentTrack(track) }
+            runCatching { store.recordPlay(track) }
+            runCatching {
+                store.recordPlayEvent(
+                    PlayEvent(
+                        trackId = track.id,
+                        atMs = System.currentTimeMillis(),
+                        durationMs = track.durationMs,
+                        title = track.title,
+                        artist = track.artist,
+                        imageUrl = track.imageUrl,
+                    ),
+                )
+            }
         }
-        // Kualitas audio dari Pengaturan dipakai saat resolve stream.
         ytmApi.audioQuality = store.audioQuality
-        // v1.10.3: track EXOPLAYER TANPA streamUrl (antrean pulihan,
-        // "Coba lagi", riwayat) HARUS di-resolve dulu — playExo langsung
-        // hanya menghasilkan error "Tidak ada stream untuk lagu ini"
-        // tanpa pernah mencoba resolve. Regresi v1.10.1: restoreQueue
-        // membuang streamUrl tersimpan tapi mempertahankan engine
-        // EXOPLAYER, sehingga SEMUA lagu antrean pulihan gagal total.
-        // Track lokal/unduhan (streamUrl content:// atau file://) tidak
-        // kena: URL-nya tidak kosong, jadi tetap langsung ke playExo.
         val needsResolve = track.engine == Engine.YOUTUBE ||
             (track.streamUrl.isNullOrBlank() && !track.youtubeVideoId.isNullOrEmpty())
         if (needsResolve) {
-            // Track YTM: ambil stream langsung dulu (ExoPlayer).
             playYtmTrack(track, gen)
         } else {
             playExo(track)
         }
     }
 
-    /** Track YTM: stream langsung (visionOS) → ExoPlayer; gagal → embed. */
     private fun playYtmTrack(track: Track, gen: Int) {
         val videoId = track.youtubeVideoId
         if (videoId.isNullOrEmpty()) {
@@ -1349,17 +1266,11 @@ class PlayerManager(
             _isBuffering.value = false
             return
         }
-        // Kalau URL stream sudah pernah di-resolve, langsung pakai.
         val knownUrl = track.streamUrl
         if (!knownUrl.isNullOrBlank()) {
             playExo(track)
             return
         }
-        // v1.10.15: stream hasil prefetch tamu Jam (masih segar) dipakai
-        // tanpa resolve ulang — tamu tidak menunggu resolve saat lagu
-        // berganti. Cache dikonsumsi sekali pakai; kedaluwarsa/basi →
-        // jatuh ke resolve normal di bawah (jangan pernah putar URL
-        // basi sampai error).
         val prefetched = prefetchCache.take(videoId, System.currentTimeMillis())
         if (prefetched != null) {
             val resolved = track.copy(
@@ -1372,12 +1283,6 @@ class PlayerManager(
             return
         }
         scope.launch {
-            // v1.10.35: single-flight — bila prefetch tamu sedang
-            // me-resolve lagu ini, jalur putar bergabung ke resolve
-            // yang sama (bukan rantai kedua); bila tidak, resolve
-            // dimulai di sini seperti dulu.
-            // v1.0.3: varian detailed — jejak langkahnya disimpan
-            // untuk sheet Track info (sukses maupun gagal).
             val outcome = sharedResolveDetailed(videoId).await()
             val result = outcome.result
             mainHandler.post {
@@ -1395,10 +1300,6 @@ class PlayerManager(
                     replaceCurrentTrack(resolved)
                     playExo(resolved)
                 } else {
-                    // Fallback terakhir: player resmi YouTube (embed).
-                    // Alasan resolve diteruskan — kalau embed juga
-                    // gagal, yang tampil alasan aslinya, bukan
-                    // pesan generik watchdog.
                     _error.value = null
                     playEmbed(
                         track,
@@ -1413,10 +1314,6 @@ class PlayerManager(
     private fun replaceCurrentTrack(track: Track) {
         val list = _queue.value.toMutableList()
         val idx = _currentIndex.value
-        // v1.0.3: tulis ke antrean HANYA bila lagu di indeks itu
-        // memang lagu yang sedang diputar. Lagu radio tidak ada di
-        // antrean user — tanpa guard ini, resolve lagu radio akan
-        // menimpa lagu user di posisi terakhir (korupsi antrean).
         if (idx in list.indices && list[idx].id == track.id) {
             list[idx] = track
             _queue.value = list
@@ -1426,7 +1323,6 @@ class PlayerManager(
         _durationMs.value = track.durationMs
     }
 
-    /** Fallback: putar lewat IFrame YouTube di WebView (audio saja). */
     private fun playEmbed(track: Track, gen: Int, resolveReason: String? = null) {
         val id = track.youtubeVideoId
         if (id.isNullOrEmpty()) {
@@ -1435,12 +1331,10 @@ class PlayerManager(
             return
         }
         activeEngine = Engine.YOUTUBE
-        _isPlaying.value = false // jangan klaim bunyi sebelum embed melapor
+        _isPlaying.value = false 
         acquirePlaybackFocus()
         embed.loadYouTube(id)
         startService()
-        // Watchdog: embed yang tidak pernah melapor dalam 12 detik
-        // dianggap gagal (v1.0 diam saja di titik ini).
         val watchdog = Runnable {
             if (gen == generation && activeEngine == Engine.YOUTUBE && !_isPlaying.value) {
                 _isBuffering.value = false
@@ -1466,18 +1360,10 @@ class PlayerManager(
         }
         activeEngine = Engine.EXOPLAYER
         acquirePlaybackFocus()
-        // v1.0.5: durasi bisa baru diketahui SETELAH resolve (track
-        // salinan hasil resolve membawa durationMs) — rate per-episode
-        // diterapkan ulang di sini bila ada; default sudah diterapkan
-        // di startTrack. Selama Jam tidak disentuh (rate milik sesi).
         if (!jamActiveProvider() && PlaybackSpeedPolicy.isLongForm(track.durationMs)) {
             store.episodeSpeed(track.id)?.let { setPlaybackRate(it) }
         }
         try {
-            // v1.10.1: manifest HLS (live + fallback non-live) HARUS
-            // dinyatakan mime-nya — URL googlevideo tanpa ekstensi
-            // .m3u8 akan salah ditebak sebagai Progressive oleh
-            // DefaultMediaSourceFactory dan gagal putar.
             val isHls = url.contains("manifest.googlevideo.com") ||
                 url.endsWith(".m3u8", ignoreCase = true)
             val item = if (isHls) {
@@ -1490,13 +1376,9 @@ class PlayerManager(
             }
             exoPlayer.setMediaItem(item)
             exoPlayer.prepare()
-            // Fade masuk melembutkan awal lagu; volume dasar diterapkan
-            // lewat applyVolume() (bukan tulis langsung) supaya skala
-            // crossfade/fade tidak saling menimpa.
             startFadeIn()
             exoPlayer.play()
             _isPlaying.value = true
-            // v1.10.21: lompat ke posisi tersimpan konten panjang.
             applyResumeSeek(track)
             startService()
         } catch (e: Exception) {
@@ -1506,14 +1388,20 @@ class PlayerManager(
     }
 
     private fun onTrackEnded() {
-        // v1.10.21: lagu yang SELESAI diputar tidak punya posisi
-        // lanjut — lain kali mulai dari 0.
         val endedTrack = _currentTrack.value
         endedTrack?.let { track ->
             runCatching { store.clearResumePosition(track.id) }
         }
-        // v1.0.5: mode sleep "akhir lagu" — berhenti di sini (di luar
-        // Jam saja), tanpa advance/repeat/autoplay. Sekali pakai.
+        if (!isPrivateSessionEffective()) {
+            endedTrack?.let { track ->
+                val dur = _durationMs.value.takeIf { it > 0 } ?: track.durationMs
+                runCatching {
+                    store.recordSkipEvent(
+                        SkipEvent(track.id, System.currentTimeMillis(), dur, dur, false),
+                    )
+                }
+            }
+        }
         if (_sleepEndOfTrack.value && !jamActiveProvider()) {
             _sleepEndOfTrack.value = false
             sleepTimer.cancel()
@@ -1523,12 +1411,6 @@ class PlayerManager(
         if (_repeat.value == RepeatMode.ONE) {
             _currentTrack.value?.let { startTrack(it) }
         } else {
-            // v1.10.34: beri tahu pendengar (Jam host) bahwa lagu
-            // berakhir natural — SEBELUM advance, supaya pendengar
-            // masih melihat lagu yang berakhir + antrean saat itu.
-            // next() di bawah tetap berjalan seperti biasa (antrean
-            // tak kosong = lagu berikutnya yang menang; hook tidak
-            // boleh menghentikannya).
             endedTrack?.let { track -> runCatching { onTrackEndedNatural?.invoke(track) } }
             next(manual = false)
         }
@@ -1542,8 +1424,6 @@ class PlayerManager(
                         _positionMs.value = exoPlayer.currentPosition
                         val d = exoPlayer.duration
                         if (d > 0) _durationMs.value = d
-                        // v1.10.21: simpan posisi-lanjut berkala
-                        // (konten panjang, bukan Jam).
                         val nowMs = System.currentTimeMillis()
                         if (_isPlaying.value && !jamActiveProvider() &&
                             nowMs - lastResumeSaveAtMs >= RESUME_SAVE_INTERVAL_MS
@@ -1551,11 +1431,6 @@ class PlayerManager(
                             lastResumeSaveAtMs = nowMs
                             saveResumeForCurrent()
                         }
-                        // v1.0.3 SponsorBlock: posisi masuk segmen
-                        // yang harus dilewati → lompat ke ujungnya
-                        // + tampilkan chip Undo 6 detik. Hanya bila
-                        // toggle nyala dan segmen benar-benar ada;
-                        // lompatan tidak pernah mundur.
                         if (store.skipSponsoredSegments && _segments.value.isNotEmpty()) {
                             val posSec = exoPlayer.currentPosition / 1000.0
                             val targetSec = decideSkip(posSec, _segments.value)
@@ -1584,10 +1459,6 @@ class PlayerManager(
                                 }
                             }
                         }
-                        // Crossfade (fade keluar): di N detik terakhir,
-                        // volume memudar. Gapless ON = tanpa fade.
-                        // Skala crossfade dikalikan dengan envelope fade
-                        // di applyVolume() — keduanya hidup berdampingan.
                         var crossScale = 1f
                         val fadeSec = store.crossfadeSeconds
                         if (fadeSec > 0 && !store.gapless && d > 0) {
@@ -1607,18 +1478,8 @@ class PlayerManager(
         mainHandler.postDelayed(r, 100)
     }
 
-    /**
-     * Posisi-lanjut (v1.10.21): simpan posisi lagu berjalan bila
-     * aturannya mengizinkan; posisi yang tidak layak disimpan
-     * (terlalu awal / hampir habis / durasi pendek) justru
-     * menghapus posisi tersimpan. Durasi belum diketahui = lewati
-     * (jangan hapus posisi lama atas dasar durasi 0).
-     */
     private fun saveResumeForCurrent() {
         if (jamActiveProvider()) return
-        // Hanya jalur ExoPlayer yang posisinya bisa dibaca — posisi
-        // ExoPlayer basi saat engine embed sedang bunyi, dan
-        // menyimpannya akan menghapus posisi yang benar.
         if (activeEngine != Engine.EXOPLAYER) return
         val track = _currentTrack.value ?: return
         val pos = try {
@@ -1631,7 +1492,6 @@ class PlayerManager(
         val toStore = positionToStore(pos, dur)
         runCatching {
             if (toStore != null) {
-                // v1.0.5: cuplikan ikut disimpan untuk rak Keep listening.
                 store.saveResumeSnapshot(track, toStore, System.currentTimeMillis())
             } else {
                 store.clearResumePosition(track.id)
@@ -1639,12 +1499,6 @@ class PlayerManager(
         }
     }
 
-    /**
-     * Lompat ke posisi tersimpan saat lagu panjang mulai berbunyi
-     * (jalur ExoPlayer; embed tidak punya posisi yang bisa
-     * diandalkan). Langsung ke ExoPlayer — BUKAN lewat [seekTo]
-     * supaya tidak memicu aturan hapus posisi.
-     */
     private fun applyResumeSeek(track: Track) {
         if (jamActiveProvider()) return
         val duration = track.durationMs.takeIf { it > 0 } ?: return
@@ -1663,10 +1517,6 @@ class PlayerManager(
             val intent = Intent(appContext, PlaybackService::class.java)
             ContextCompat.startForegroundService(appContext, intent)
         } catch (e: Exception) {
-            // v1.0.2: kegagalan start (mis. pembatasan FGS Android 12+
-            // saat start dari background) TIDAK boleh hilang diam-diam —
-            // dicatat ke logcat; PlaybackService sendiri akan mencoba
-            // lagi saat start berikutnya (started tetap false).
             Log.w("PlayerManager", "startForegroundService failed: ${e.message}", e)
         }
     }
@@ -1678,7 +1528,6 @@ class PlayerManager(
         }
     }
 
-    // ---- persist antrean (JSON minimal) ----
 
     private fun saveQueue() {
         try {
@@ -1713,9 +1562,6 @@ class PlayerManager(
             for (i in 0 until arr.length()) {
                 try {
                     val o = arr.getJSONObject(i)
-                    // Migrasi v1.1: track dari sumber yang sudah tidak ada
-                    // dibuang bersih (satu item rusak tidak boleh
-                    // menggagalkan seluruh antrean).
                     val source = try {
                         Source.valueOf(o.optString("source", "YOUTUBE_MUSIC"))
                     } catch (_: IllegalArgumentException) {
@@ -1726,21 +1572,6 @@ class PlayerManager(
                     } catch (_: IllegalArgumentException) {
                         Engine.EXOPLAYER
                     }
-                    // Track YTM lama (engine YOUTUBE tanpa
-                    // streamUrl) tetap bisa diputar — stream di-resolve
-                    // ulang saat diputar.
-                    // v1.10.1: streamUrl tersimpan SENGAJA dibuang —
-                    // URL stream YouTube kedaluwarsa (~6 jam), dan URL
-                    // basi adalah penyebab klasik error putar instan
-                    // ("source error") saat app dibuka kembali.
-                    // v1.10.3: HANYA URL http(s) YouTube yang dibuang.
-                    // URI lokal (content:// lagu lokal, file://
-                    // unduhan) TIDAK kedaluwarsa dan HARUS dipertahankan
-                    // — membuangnya merusak pemutaran lokal/unduhan
-                    // setelah restart. Dan engine dinormalisasi ke
-                    // YOUTUBE bila URL dibuang tapi videoId ada, supaya
-                    // track pulihan selalu lewat jalur resolve
-                    // (pertahanan kedua di samping guard startTrack).
                     val savedUrl = o.optString("streamUrl")
                         .takeIf { it.isNotEmpty() }
                     val keptUrl = savedUrl?.takeIf {

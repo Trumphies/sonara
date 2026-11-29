@@ -11,15 +11,6 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import org.json.JSONObject
 
-/**
- * Player embed resmi YouTube (IFrame API) — HANYA fallback kalau
- * stream langsung YTM (player API visionOS + ExoPlayer) gagal.
- * WebView ini hanya mesin audio cadangan, dibuat 1x1 dp dan
- * disembunyikan (audio saja, tanpa video). BUKAN pembungkus web app:
- * seluruh UI SONARA native Compose.
- *
- * YouTube IFrame API: https://www.youtube.com/iframe_api
- */
 @SuppressLint("SetJavaScriptEnabled")
 class WebEmbedPlayer(context: Context) {
     enum class Kind { NONE, YOUTUBE }
@@ -31,29 +22,9 @@ class WebEmbedPlayer(context: Context) {
         val ended: Boolean = false,
     )
 
-    /**
-     * WebView dimiliki Application (v1.0.2) — dibuat SEKALI dari
-     * application context dan hidup di luar composition/activity.
-     * Sebelumnya WebView dibuat di composition (activity context) dan
-     * dipertahankan selamanya oleh attach(): begitu activity
-     * dihancurkan (swipe dari recents), WebView-nya mati dan lagu
-     * jalur embed berhenti — dan setelah activity dibuat ulang,
-     * WebView basi dari activity yang sudah mati itu tetap dipakai.
-     * Alasan lama ("dibuat di Application context bisa merusak
-     * dialog/input") tidak berlaku di sini: WebView ini audio-only
-     * (IFrame, tanpa dialog/input/file chooser), dan tema application
-     * context sudah AppTheme (android:theme di <application>), jadi
-     * pembuatan dengan application context aman.
-     */
     private val appContext: Context = context.applicationContext
     private var ownedView: WebView? = null
 
-    /**
-     * WebView milik Application — dibuat malas di thread Main saat
-     * pertama dibutuhkan (semua pemanggil berjalan di Main).
-     * Dilepas dari parent lamanya (bila ada) supaya bisa di-host
-     * ulang oleh composition baru setelah activity dibuat ulang.
-     */
     fun ownedView(): WebView {
         ownedView?.let { existing ->
             (existing.parent as? ViewGroup)?.removeView(existing)
@@ -70,12 +41,6 @@ class WebEmbedPlayer(context: Context) {
         return view
     }
 
-    /**
-     * Kompatibilitas: pemanggil lama memasang WebView buatannya
-     * sendiri. Sejak v1.0.2 view asing (activity context) sengaja
-     * DIABAIKAN — kepemilikan ada di [ownedView]. Memanggil attach()
-     * hanya memastikan owned view ada.
-     */
     fun attach(view: WebView) {
         ownedView()
     }
@@ -129,7 +94,6 @@ class WebEmbedPlayer(context: Context) {
     fun play() = eval("window.sonaraPlay&&window.sonaraPlay();")
     fun pause() = eval("window.sonaraPause&&window.sonaraPause();")
 
-    /** Seek dalam detik untuk YouTube. */
     fun seekSeconds(seconds: Double) = eval("window.sonaraSeek&&window.sonaraSeek($seconds);")
     fun setVolume(percent: Int) = eval("window.sonaraVolume&&window.sonaraVolume($percent);")
 
@@ -190,9 +154,6 @@ class WebEmbedPlayer(context: Context) {
                     }
                 } catch (_: Exception) {
                 }
-                // v1.10.39: 250ms (dulu 500ms) — pergantian baris lirik
-                // pada jalur fallback embed tertinggal sampai ~0,5 dtk
-                // + latensi bridge JS; 250ms tetap murah (satu eval JS).
                 mainHandler.postDelayed(this, 250)
             }
         }
