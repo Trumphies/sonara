@@ -6,20 +6,6 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 
-/**
- * Pemindai folder SAF v1.0.7 — API framework saja, tanpa dependensi
- * baru. Folder dipilih user lewat pemilih dokumen sistem
- * (OpenDocumentTree); izin persistable diambil saat memilih.
- *
- * - Hanya file audio (MIME audio / ekstensi audio, lihat
- *   LocalFilesPolicy); subfolder dijelajahi sampai kedalaman 6.
- * - Durasi dibaca lewat MediaMetadataRetriever dari URI dokumen;
- *   gagal baca = 0 (placeholder jujur "--:--", bukan tebakan).
- * - Cap 2.000 file per pemindaian (LocalFilesPolicy.MAX_SAF_FILES)
- *   supaya folder raksasa tidak menggantung UI.
- * - ID track = "saf:" + URI dokumen (stabil antar restart selama
- *   izin persistable masih berlaku).
- */
 object SafFolderScanner {
     private const val MAX_DEPTH = 6
 
@@ -29,7 +15,6 @@ object SafFolderScanner {
         DocumentsContract.Document.COLUMN_MIME_TYPE,
     )
 
-    /** Pindai satu tree URI; kosong bila izin hilang / tree tak terbaca. */
     fun scanFolder(context: Context, treeUri: Uri): List<Track> {
         val out = ArrayList<Track>()
         try {
@@ -37,9 +22,6 @@ object SafFolderScanner {
             val rootUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocId)
             scanChildren(context, treeUri, rootUri, depth = 0, out)
         } catch (_: Exception) {
-            // Izin dicabut / tree tak terbaca: kembalikan apa adanya
-            // (bisa kosong) — pemanggil menggabungkan dengan hasil
-            // MediaStore, bukan crash.
         }
         return out
     }
@@ -89,7 +71,6 @@ object SafFolderScanner {
                 }
             }
         } catch (_: Exception) {
-            // Subtree tak terbaca: lewati, lanjutkan sisanya.
         }
     }
 
@@ -108,11 +89,6 @@ object SafFolderScanner {
         }
     }
 
-    /**
-     * Apakah file MediaStore masih ada. True = provider mengembalikan
-     * baris; false = provider melaporkan tidak ada; null = pemeriksaan
-     * gagal (dianggap "tidak diketahui", BUKAN hilang).
-     */
     fun mediaStoreExists(context: Context, contentUri: Uri): Boolean? {
         return try {
             context.contentResolver.query(
@@ -123,7 +99,6 @@ object SafFolderScanner {
         }
     }
 
-    /** Apakah dokumen SAF masih ada (null = pemeriksaan gagal). */
     fun documentExists(context: Context, docUri: Uri): Boolean? {
         return try {
             context.contentResolver.query(

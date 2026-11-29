@@ -3,14 +3,6 @@ package com.sonara.app.data
 import org.json.JSONArray
 import org.json.JSONObject
 
-/**
- * Item radio dari /next — parsing MURNI dari JSONObject (fixture
- * harness148 = respons live /next + playlistId RD… 25 Nov 2026:
- * 25 playlistPanelVideoRenderer, masing-masing videoId + judul +
- * longBylineText (artis) + lengthText ("4.26") + satu thumbnail
- * i.ytimg). Tidak ada field yang dikarang: tanpa videoId = item
- * dibuang; tanpa durasi = 0 (placeholder jujur "--:--" di UI).
- */
 data class RadioItem(
     val videoId: String,
     val title: String,
@@ -70,7 +62,6 @@ fun parseRadioPanels(root: JSONObject): List<RadioItem> {
     return out
 }
 
-/** Ubah item radio menjadi Track yang bisa diputar (bukan radio = flag di PlayerManager). */
 fun RadioItem.toTrack(): Track = Track(
     id = "ytm:$videoId",
     title = title,

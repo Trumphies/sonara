@@ -5,21 +5,7 @@ import org.json.JSONObject
 import java.util.Calendar
 import java.util.TimeZone
 
-/**
- * Catatan peristiwa putar (v1.0.6): satu baris per lagu yang
- * benar-benar mulai diputar, dengan timestamp. [LocalStore.play_counts_v1]
- * hanya menyimpan hitungan + terakhir diputar — darinya statistik
- * "Your Year" TIDAK BISA dihitung jujur (semua putar lama akan
- * diklaim tahun ini). Karena itu peristiwa dicatat mulai v1.0.6
- * dan "Your Year" hanya memakai peristiwa tercatat, dengan label
- * jujur di UI. Logika MURNI (tanpa Android).
- *
- * Kejujuran data: menit dengar hanya dari peristiwa yang durasinya
- * diketahui (> 0); peristiwa tanpa durasi tetap dihitung putarnya
- * tapi tidak menyumbang menit (selisihnya ditampilkan di UI).
- */
 
-/** Satu peristiwa putar yang tercatat. */
 data class PlayEvent(
     val trackId: String,
     val atMs: Long,
@@ -41,13 +27,9 @@ data class YearTopArtist(
     val plays: Int,
 )
 
-/** Statistik satu tahun kalender dari peristiwa tercatat. */
 data class YearStats(
-    /** Jumlah peristiwa putar pada tahun itu. */
     val plays: Int,
-    /** Menit dengar (durasi diketahui saja), pembulatan ke bawah. */
     val minutes: Long,
-    /** Peristiwa yang durasinya diketahui (> 0). */
     val knownDurationPlays: Int,
     val topTracks: List<YearTopTrack>,
     val topArtists: List<YearTopArtist>,
@@ -55,20 +37,80 @@ data class YearStats(
     val hasData: Boolean get() = plays > 0
 }
 
+data class StreakInfo(
+    val current: Int,
+    val longest: Int,
+)
+
 object PlayEvents {
-    /** Batas simpan prefs: peristiwa tertua dibuang (lihat [recordPlayEvent]). */
     const val MAX_EVENTS = 2000
 
     const val TOP_LIMIT = 5
 
-    /** Tahun kalender (UTC) dari epoch-ms. */
     fun yearOf(atMs: Long): Int {
         val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
         cal.timeInMillis = atMs
         return cal.get(Calendar.YEAR)
     }
 
-    /** Tambah satu peristiwa, buang yang tertua bila melewati batas. */
+    fun epochDay(atMs: Long): Long {
+        val cal = Calendar.getInstance()
+        cal.timeInMillis = atMs
+        cal.set(Calendar.HOUR_OF_DAY, 0)
+        cal.set(Calendar.MINUTE, 0)
+        cal.set(Calendar.SECOND, 0)
+        cal.set(Calendar.MILLISECOND, 0)
+        return cal.timeInMillis / 86_400_000L
+    }
+
+    fun streaksFromDays(days: Set<Long>, nowMs: Long): StreakInfo {
+        if (days.isEmpty()) return StreakInfo(0, 0)
+        val today = epochDay(nowMs)
+        val anchor = if (today in days) today else today - 1
+        var current = 0
+        if (anchor in days) {
+            var d = anchor
+            while (d in days) {
+                current++
+                d--
+            }
+        }
+        val sorted = days.sorted()
+        var longest = 0
+        var run = 0
+        var prev: Long? = null
+        for (d in sorted) {
+            run = if (prev != null && d == prev + 1) run + 1 else 1
+            if (run > longest) longest = run
+            prev = d
+        }
+        return StreakInfo(current, longest)
+    }
+
+    fun computeStreaks(events: List<PlayEvent>, nowMs: Long): StreakInfo =
+        streaksFromDays(events.map { epochDay(it.atMs) }.toSet(), nowMs)
+
+    fun activeDaysToJson(days: Set<Long>): String {
+        val arr = JSONArray()
+        for (d in days.sorted()) arr.put(d)
+        return arr.toString()
+    }
+
+    fun activeDaysFromJson(raw: String?): Set<Long> {
+        if (raw.isNullOrBlank()) return emptySet()
+        return try {
+            val arr = JSONArray(raw)
+            val out = HashSet<Long>()
+            for (i in 0 until arr.length()) {
+                val d = arr.optLong(i, Long.MIN_VALUE)
+                if (d != Long.MIN_VALUE) out += d
+            }
+            out
+        } catch (_: Exception) {
+            emptySet()
+        }
+    }
+
     fun recordPlayEvent(
         existing: List<PlayEvent>,
         event: PlayEvent,
@@ -78,7 +120,6 @@ object PlayEvents {
         return (existing + event).takeLast(maxEvents)
     }
 
-    /** Statistik tahun [year] dari peristiwa tercatat (tahun lain dikecualikan). */
     fun computeYearStats(events: List<PlayEvent>, year: Int): YearStats {
         val inYear = events.filter { yearOf(it.atMs) == year }
         val known = inYear.filter { it.durationMs > 0 }
@@ -120,7 +161,6 @@ object PlayEvents {
         )
     }
 
-    // ---- serialisasi JSON (org.json; LocalStore hanya menyimpan string) ----
 
     fun eventsToJson(events: List<PlayEvent>): JSONArray {
         val arr = JSONArray()
@@ -162,7 +202,6 @@ object PlayEvents {
         }
     }
 
-    /** Bantu fixture: round-trip lewat string JSON. */
     fun eventsRoundTrip(events: List<PlayEvent>): List<PlayEvent> =
         eventsFromJson(eventsToJson(events).toString())
 }

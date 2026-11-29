@@ -4,15 +4,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
 
-/**
- * Pengambilan segmen SponsorBlock (API publik sponsor.ajay.app) —
- * best-effort, tidak pernah memblokir pemutaran. HTTP 404 dari API
- * berarti video tidak punya segmen di kategori yang diminta
- * (jawaban sah → daftar kosong). Kegagalan lain (jaringan, timeout)
- * juga menjadi daftar kosong — skip adalah peningkatan, bukan
- * syarat putar. Dipanggil dari background thread, sama seperti
- * YoutubeMusicApi.
- */
 class SponsorBlockApi(
     private val http: OkHttpClient = defaultClient(),
 ) {
@@ -23,7 +14,6 @@ class SponsorBlockApi(
             .build()
     }
 
-    /** Segmen skip untuk [videoId]; kosong = tidak ada / tidak terjangkau. */
     fun fetchSegments(videoId: String): List<SponsorSegment> {
         if (videoId.isBlank()) return emptyList()
         return try {

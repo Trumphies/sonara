@@ -3,34 +3,7 @@ package com.sonara.app.data
 import org.json.JSONArray
 import org.json.JSONObject
 
-/**
- * Halaman acara podcast YouTube Music — PURE Kotlin (tanpa Android),
- * parsing dari respons InnerTube WEB_REMIX yang sudah diverifikasi
- * live dari VM 25 Nov 2026 (fixture harness150).
- *
- * Bentuk respons (browseId MPSP…):
- * - Header: `musicResponsiveHeaderRenderer` (judul, strapline = host,
- *   deskripsi, thumbnail persegi playlist).
- * - Episode: `musicMultiRowListItemRenderer` di `musicShelfRenderer`
- *   (judul, subtitle "N x ditonton • tanggal", durasi di
- *   `playbackProgress.durationText` format Indonesia "2 j, 6 mnt",
- *   videoId di onTap/overlay watchEndpoint, deskripsi episode).
- * - Paginasi: `continuations[0].nextContinuationData.continuation` di
- *   shelf; halaman lanjutan di `continuationContents.musicShelfContinuation`.
- *
- * Acara juga muncul di hasil search sebagai
- * `musicResponsiveListItemRenderer` dengan browseEndpoint MPSP… dan
- * kolom kedua "Podcast • <Host>" — [parseSearchShows] menemukannya.
- * Episode di hasil search: kolom kedua "Episode • <tanggal> • <Acara>".
- *
- * Transkrip TIDAK dibangun: panel "Transcript" ada di /next, tapi
- * endpoint get_transcript mengembalikan HTTP 400 "Precondition check
- * failed" signed-out dari VM (dua varian params dicoba) — tidak ada
- * data transkrip yang bisa ditampilkan jujur. Chapters DITANGANI
- * terpisah di ChaptersApi (panel macro-markers di /next yang sama).
- */
 
-/** Satu acara podcast yang diikuti. [key] stabil: browseId MPSP…. */
 data class FollowedShow(
     val key: String,
     val title: String,
@@ -40,7 +13,6 @@ data class FollowedShow(
     val followedAtMs: Long,
 )
 
-/** Satu episode dari halaman acara. */
 data class PodcastEpisode(
     val videoId: String,
     val title: String,
@@ -48,11 +20,9 @@ data class PodcastEpisode(
     val durationMs: Long,
     val imageUrl: String?,
     val description: String,
-    /** browseId episode (MPED…) dari run judul; null bila tak dibawa. */
     val browseId: String?,
 )
 
-/** Satu acara dari halaman browse. */
 data class PodcastShow(
     val browseId: String,
     val title: String,
@@ -60,11 +30,9 @@ data class PodcastShow(
     val description: String,
     val imageUrl: String?,
     val episodes: List<PodcastEpisode>,
-    /** Token halaman episode berikutnya; null = tidak ada lagi. */
     val continuationToken: String?,
 )
 
-/** Satu baris acara dari hasil search. */
 data class PodcastShowRow(
     val browseId: String,
     val title: String,
@@ -74,11 +42,9 @@ data class PodcastShowRow(
 
 object PodcastApi {
 
-    /** Durasi format Indonesia dari `durationText`: "2 j, 6 mnt" / "35 mnt" / "45 dtk". */
     fun parseIdDuration(text: String?): Long? {
         val t = text?.trim()?.removePrefix("•")?.trim() ?: return null
         if (t.isEmpty()) return null
-        // "1:02:03" / "3:45" — bentuk jam, bukan kata (fallback defensif).
         if (t.matches(Regex("""\d{1,2}:\d{2}(:\d{2})?"""))) {
             val parts = t.split(":").mapNotNull { it.toLongOrNull() }
             return when (parts.size) {
@@ -90,7 +56,6 @@ object PodcastApi {
         val m = Regex(
             """^(?:(\d+)\s*j(?:am)?,?\s*)?(?:(\d+)\s*mnt)?(?:\s*,?\s*(\d+)\s*dtk)?$""",
         ).matchEntire(t) ?: run {
-            // Bentuk Inggris defensif: "2 hr 6 min" / "35 min".
             val en = Regex(
                 """^(?:(\d+)\s*h(?:r|ours?)?,?\s*)?(?:(\d+)\s*min)?(?:\s*,?\s*(\d+)\s*s(?:ec)?)?$""",
             ).matchEntire(t) ?: return null
@@ -150,7 +115,6 @@ object PodcastApi {
         return null
     }
 
-    /** Satu episode dari `musicMultiRowListItemRenderer`; null bila tak bisa diputar. */
     fun parseEpisode(item: JSONObject): PodcastEpisode? {
         val videoId = findWatchVideoId(item.optJSONObject("onTap"))
             ?: findWatchVideoId(item.optJSONObject("overlay"))
@@ -216,7 +180,6 @@ object PodcastApi {
         return null
     }
 
-    /** Halaman acara penuh dari respons /browse; null bila header tak ditemukan. */
     fun parseShowPage(root: JSONObject, browseId: String): PodcastShow? {
         var header: JSONObject? = null
         var shelf: JSONObject? = null
@@ -228,7 +191,6 @@ object PodcastApi {
                     }
                     if (shelf == null && node.has("musicShelfRenderer")) {
                         val s = node.getJSONObject("musicShelfRenderer")
-                        // Shelf episode = yang isinya multi-row item.
                         val contents = s.optJSONArray("contents")
                         if (contents != null && contents.length() > 0 &&
                             contents.optJSONObject(0)?.has("musicMultiRowListItemRenderer") == true
@@ -267,14 +229,12 @@ object PodcastApi {
         )
     }
 
-    /** Halaman lanjutan episode dari respons /browse + continuation. */
     fun parseShowContinuation(root: JSONObject): Pair<List<PodcastEpisode>, String?> {
         val shelf = root.optJSONObject("continuationContents")
             ?.optJSONObject("musicShelfContinuation") ?: return Pair(emptyList(), null)
         return Pair(parseShelfEpisodes(shelf), shelfContinuation(shelf))
     }
 
-    /** Baris acara (MPSP…) dari respons /search; episode/lagu dilewati. */
     fun parseSearchShows(root: JSONObject): List<PodcastShowRow> {
         val out = ArrayList<PodcastShowRow>()
         val seen = HashSet<String>()
@@ -305,7 +265,6 @@ object PodcastApi {
                                         .optJSONObject("musicResponsiveListItemFlexColumnRenderer")
                                         ?.optJSONObject("text"),
                                 ) ?: ""
-                                // "Podcast • Andrew Huberman" → host = bagian kedua.
                                 val parts = second.split(" • ")
                                 host = parts.lastOrNull { it.isNotBlank() && !it.equals("Podcast", ignoreCase = true) }
                                     ?: ""
@@ -332,7 +291,6 @@ object PodcastApi {
         return out
     }
 
-    /** Episode → Track siap antre (pola yang sama dengan hasil search). */
     fun episodeToTrack(
         episode: PodcastEpisode,
         showBrowseId: String,

@@ -1,20 +1,6 @@
 package com.sonara.app.data
 
-/**
- * Nama artis dari subtitle YTM + perlakuan label tipe (v1.10.19) — MURNI.
- *
- * BUG: subtitle kolom kedua YTM sering berbentuk "Lagu • <Artis> • 3:24"
- * atau HANYA label tipe ("Video", "Song") tanpa nama artis. Parser lama
- * mengambil bagian pertama apa adanya, sehingga label tipe tampil di
- * slot artis ("Song", "Video") di detail, baris, dan mini player.
- * Perbaikan: bagian yang merupakan label tipe / durasi / tanggal /
- * "Explicit" dilewati; bagian non-label PERTAMA adalah artis; bila
- * tidak ada → "" (kosong, bukan label). Data tersimpan lama yang
- * artisnya sudah terlanjur label tipe diperlakukan kosong saat render
- * lewat [displayArtist] — tanpa migrasi/ubah data tersimpan.
- */
 
-/** Bagian subtitle yang BUKAN nama artis (label tipe, case-insensitive). */
 val SUBTITLE_TYPE_LABELS: Set<String> = setOf(
     "song", "video", "music video", "lagu", "album", "single", "ep",
     "artist", "playlist", "podcast", "episode",
@@ -28,7 +14,6 @@ private val DATE_PART = Regex(
     RegexOption.IGNORE_CASE,
 )
 
-/** True bila satu bagian subtitle (dipisah " • ") bukan nama artis. */
 fun isNonArtistSubtitlePart(part: String): Boolean {
     val t = part.trim()
     if (t.isEmpty()) return true
@@ -41,12 +26,6 @@ fun isNonArtistSubtitlePart(part: String): Boolean {
     return false
 }
 
-/**
- * Artis dari teks subtitle kolom kedua: bagian non-label pertama.
- * Contoh: "Lagu • Virgoun • 3:24" → "Virgoun";
- * "Video • Everpop Radio • 29 rb x ditonton" → "Everpop Radio";
- * "Video" → "".
- */
 fun extractArtistFromSubtitle(subtitle: String): String {
     for (part in subtitle.split(" • ")) {
         if (!isNonArtistSubtitlePart(part)) return part.trim()
@@ -54,12 +33,6 @@ fun extractArtistFromSubtitle(subtitle: String): String {
     return ""
 }
 
-/**
- * Artis untuk ditampilkan: "" bila kosong atau HANYA label tipe
- * (data lama hasil parser lama, mis. "Video"/"Song"/"Lagu").
- * Pemanggil yang butuh teks selalu-pengisi (header detail) memakai
- * "Unknown artist" sendiri; baris/mini player membiarkan "" (kosong).
- */
 fun displayArtist(artist: String): String {
     val t = artist.trim()
     if (t.isEmpty()) return ""
@@ -67,5 +40,4 @@ fun displayArtist(artist: String): String {
     return t
 }
 
-/** Artis bisa dipakai untuk logika (cari lagu terkait, mix, profil). */
 fun isUsableArtist(artist: String): Boolean = displayArtist(artist).isNotEmpty()

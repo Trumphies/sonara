@@ -19,7 +19,6 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.security.MessageDigest
 
-/** Status sinkron untuk UI (Koleksi + Pengaturan). */
 data class SyncUiState(
     val configured: Boolean = SyncConfig.isConfigured,
     val signedIn: Boolean = false,
@@ -31,7 +30,6 @@ data class SyncUiState(
     val error: String? = null,
 )
 
-/** Kredensial Jam: identitas + ID token Firebase (JANGAN pernah di-log). */
 data class JamCredentials(
     val uid: String,
     val displayName: String,
@@ -39,36 +37,12 @@ data class JamCredentials(
     val idToken: String,
 )
 
-/**
- * Kredensial Jam tidak bisa dipulihkan: refresh token ditolak
- * definitif oleh server atau tidak ada refresh token tersimpan.
- * Satu-satunya kondisi yang boleh menampilkan "Session expired".
- */
 class JamAuthInvalid : Exception("Jam credentials invalid")
 
-/**
- * Kegagalan TRANSIEN saat memulihkan kredensial Jam (jaringan /
- * server). Sesi tersimpan UTUH — pemanggil DILARANG menghapus sesi
- * atau menampilkan pesan session-expired.
- */
 class JamAuthTransient : Exception("Jam credentials refresh failed transiently")
 
 enum class LibraryChangeKind { LIKED, PLAYLIST, RECENT }
 
-/**
- * Login Google + sinkron cloud (Firebase Auth + Firestore via REST,
- * tanpa Firebase SDK). Local-first: data lokal tetap sumber
- * kebenaran di perangkat; cloud = salinan yang diselaraskan.
- *
- * - Login pertama: data lokal di-push dulu ke cloud (bukan ditimpa
- *   data kosong), lalu pull.
- * - Setelahnya: pull dulu (merge last-write-wins per dokumen),
- *   lalu push. Hapus eksplisit (unlike) tercatat sebagai tombstone
- *   supaya ikut terhapus di cloud dan tidak bangkit lagi saat pull.
- * - Logout: data lokal TETAP di perangkat; sesi + token dihapus.
- * - Semua token disimpan terenkripsi (SecurePrefs, pola PKCE dulu);
- *   tidak pernah di-log.
- */
 class SyncManager(
     private val context: Context,
     private val store: LocalStore,
@@ -84,32 +58,17 @@ class SyncManager(
     private val _uiState = MutableStateFlow(SyncUiState())
     val uiState: StateFlow<SyncUiState> = _uiState.asStateFlow()
 
-    /** True saat menerapkan data dari cloud — callback perubahan lokal dibisukan. */
     @Volatile
     private var applyingRemote = false
     private var pushJob: Job? = null
 
-    // Auto-sync 1 menit (v1.10.6): loop foreground di AutoSyncLoop;
-    // tick-nya memanggil syncPeriodic (tenang saat sukses, toast
-    // ramah + dedupe saat gagal). Pemanggil (SonaraApp) start saat
-    // ON_START dan stop saat ON_STOP — tidak ada WorkManager /
-    // foreground service (lihat BUILD-v1.10.6.md, batasan platform).
     private val autoSyncLoop = AutoSyncLoop { syncPeriodic() }
     private var lastPeriodicErrorToastMs = 0L
 
-    /** Mulai loop auto-sync 1 menit (idempotent). */
     fun startPeriodicSync() = autoSyncLoop.start(scope)
 
-    /** Hentikan loop auto-sync (idempotent). */
     fun stopPeriodicSync() = autoSyncLoop.stop()
 
-    /**
-     * Satu putaran sinkron berkala: tenang saat sukses (tidak ada
-     * toast/status — kartu sinkron sudah dihapus), gagal -> toast
-     * ramah yang didedupe (maks. 1x per 60 detik) supaya sesi
-     * kedaluwarsa tidak men-toast tiap menit. No-op bila belum
-     * login / belum dikonfigurasi.
-     */
     fun syncPeriodic(onMessage: (String) -> Unit = {}) {
         scope.launch {
             try {
@@ -119,8 +78,6 @@ class SyncManager(
                 _uiState.value = SyncUiState(configured = true, signedIn = false)
                 emitMessageDeduped(onMessage, "Session expired, sign in again.")
             } catch (e: SessionTransient) {
-                // v1.10.7: sesi TIDAK dihapus; toast ramah yang
-                // didedupe, percobaan berikutnya mengulang refresh.
                 setError("No internet — try again later.")
                 emitMessageDeduped(onMessage, "Sync failed — try again later.")
             } catch (e: Exception) {
@@ -137,57 +94,39 @@ class SyncManager(
         emitMessage(onMessage, message)
     }
 
-    /**
-     * Callback pesan UI (toast) SELALU di main thread (v1.10.1).
-     * Scope SyncManager jalan di Dispatchers.IO — memanggil onMessage
-     * langsung dari sana membuat Toast crash (laporan v1.10).
-     */
     private suspend fun emitMessage(onMessage: (String) -> Unit, msg: String) {
         withContext(Dispatchers.Main) { onMessage(msg) }
     }
 
-    /**
-     * Sesi Firebase di memori (ID token + kedaluwarsa). Refresh token
-     * di SecurePrefs. Sumber kebenaran = SecurePrefs: keputusan
-     * berlaku/tidaknya token membaca KEY_ID_TOKEN/KEY_ID_EXP dari
-     * sana (bukan hanya field memori), supaya panggilan yang datang
-     * sebelum restoreSession selesai pun bisa memulihkan sesi.
-     */
     @Volatile
     private var session: FirebaseRest.FirebaseSession? = null
 
-    /**
-     * Sesi TIDAK BISA dipulihkan (refresh token ditolak definitif
-     * oleh server, atau tidak ada refresh token tersimpan).
-     * HANYA error ini yang boleh menghapus sesi tersimpan dan
-     * menampilkan "Session expired, sign in again."
-     */
     private class SessionInvalid : Exception("Session invalid")
 
-    /**
-     * Kegagalan TRANSIEN (jaringan/server) saat memulihkan sesi.
-     * Sesi TETAP tersimpan — pemanggil DILARANG menghapusnya atau
-     * menampilkan pesan session-expired; percobaan berikutnya
-     * (tick auto-sync / foreground / aksi Jam) akan mencoba lagi.
-     */
     private class SessionTransient : Exception("Session refresh failed transiently")
 
-    /** Pengunci single-flight refresh token (blokir, di Dispatchers.IO). */
     private val tokenLock = Any()
 
-    /** Margin kedaluwarsa ID token: refresh bila sisa < 5 menit (v1.10.7, dulu 60 dtk). */
     private val tokenRefreshMarginMs = 300_000L
 
     init {
         store.onLibraryChanged = { kind, changedIds, removedIds ->
             onLocalChange(kind, changedIds, removedIds)
         }
+        store.onAggregatesChanged = {
+            if (!applyingRemote && _uiState.value.signedIn) {
+                _uiState.value = _uiState.value.copy(pending = true, error = null)
+                pushJob?.cancel()
+                pushJob = scope.launch {
+                    delay(2000L)
+                    runCatching { syncNowInternal() }
+                }
+            }
+        }
         restoreSession()
     }
 
-    // ---- Google Sign-In ----------------------------------------------
 
-    /** Intent login Google, atau null bila sinkron belum dikonfigurasi. */
     fun googleSignInIntent(): Intent? {
         if (!SyncConfig.isConfigured) return null
         return try {
@@ -202,10 +141,8 @@ class SyncManager(
         }
     }
 
-    /** Hasil dari launcher login — tukar ID token Google → sesi Firebase, lalu sinkron. */
     fun handleGoogleSignInResult(data: Intent?, onMessage: (String) -> Unit) {
         if (data == null) {
-            // Callback launcher jalan di main thread — langsung aman.
             onMessage("Sign-in cancelled.")
             return
         }
@@ -216,19 +153,12 @@ class SyncManager(
                 val googleIdToken = account.idToken
                     ?: throw IllegalStateException("Couldn't get a Google token.")
                 val fresh = rest.signInWithGoogleIdToken(googleIdToken)
-                // Akun berbeda dari sesi sinkron sebelumnya → buku
-                // sync lama tidak berlaku; mulai dari sinkron pertama.
                 if (store.syncAccountUid() != null && store.syncAccountUid() != fresh.uid) {
                     store.saveSyncMeta(JSONObject())
                     store.saveSyncTombstones(JSONObject())
                     store.setLastSyncAtMs(0L)
                 }
                 store.setSyncAccountUid(fresh.uid)
-                // v1.10.4: login baru = identitas baru. Bersihkan
-                // nama/email/foto tersimpan DULU — persistSession
-                // hanya menimpa nilai non-null, jadi tanpa ini akun
-                // lain bisa mewarisi nama/foto akun sebelumnya bila
-                // field barunya null.
                 secure.put(KEY_NAME, null)
                 secure.put(KEY_EMAIL, null)
                 secure.put(KEY_PHOTO, null)
@@ -254,7 +184,6 @@ class SyncManager(
         else -> "Sign-in failed (${e.statusCode})."
     }
 
-    // ---- Sesi ---------------------------------------------------------
 
     private fun restoreSession() {
         if (!SyncConfig.isConfigured) return
@@ -265,18 +194,9 @@ class SyncManager(
                 setSignedIn()
                 syncNowInternal()
             } catch (e: SessionInvalid) {
-                // Refresh token ditolak definitif — sesi memang
-                // tidak bisa dipulihkan. Hapus diam-diam, data
-                // lokal tetap. Bukan error yang perlu diumumkan.
                 clearSessionOnly()
                 _uiState.value = SyncUiState(configured = true, signedIn = false)
             } catch (_: Exception) {
-                // v1.10.7 (AKAR MASALAH #1): kegagalan TRANSIEN
-                // (offline/slow saat cold start) DULU masuk ke
-                // catch-all ini dan MENGHAPUS sesi tersimpan, jadi
-                // user harus login ulang setiap update. Sekarang
-                // kredensial TETAP tersimpan; UI tampil logout
-                // sampai sinkron berikutnya berhasil me-refresh.
                 _uiState.value = SyncUiState(configured = true, signedIn = false)
             }
         }
@@ -298,11 +218,6 @@ class SyncManager(
         if (photoUrl != null) secure.put(KEY_PHOTO, photoUrl)
     }
 
-    /**
-     * Status login dari identitas tersimpan di SecurePrefs (nama /
-     * email / foto + waktu sinkron terakhir). Dipanggil setelah
-     * sesi dipulihkan — tidak bergantung pada objek sesi memori.
-     */
     private fun setSignedIn() {
         _uiState.value = SyncUiState(
             configured = true,
@@ -320,17 +235,6 @@ class SyncManager(
         _uiState.value = _uiState.value.copy(error = message, pending = false)
     }
 
-    /**
-     * Pesan error sinkron yang RAMAH untuk user (v1.10.2, direvisi
-     * v1.10.7): tidak pernah berisi JSON mentah / body HTTP dari
-     * server. Detail teknis hanya ditulis ke logcat. Berlaku untuk
-     * SEMUA kegagalan sinkron — login, sync, hapus data cloud.
-     *
-     * v1.10.7: HTTP 401/403 TIDAK LAGI otomatis berarti sesi
-     * kedaluwarsa. 401 ditangani retry-then-refresh di
-     * syncNowInternal; 403 (rules) tidak pernah menghapus sesi.
-     * Hanya [SessionInvalid] yang berarti "Session expired".
-     */
     private fun friendlySyncError(e: Exception): String {
         Log.w("SyncManager", "Sync failed: ${e.message}", e)
         val msg = e.message.orEmpty()
@@ -353,19 +257,6 @@ class SyncManager(
         }
     }
 
-    /**
-     * ID token Firebase yang masih berlaku; perbarui diam-diam bila
-     * hampir kedaluwarsa (margin 5 menit) atau [forceRefresh].
-     *
-     * Sumber kebenaran = SecurePrefs (bukan field memori), dan
-     * refresh di-single-flight lewat [tokenLock] supaya dua
-     * pemanggil bersamaan tidak menukar refresh token dua kali.
-     *
-     * Lempar [SessionInvalid] hanya bila refresh token tidak ada /
-     * ditolak definitif; lempar [SessionTransient] untuk gagal
-     * jaringan/server — pemanggil DILARANG menghapus sesi untuk
-     * yang kedua. Tidak pernah me-log token.
-     */
     private fun ensureIdToken(forceRefresh: Boolean = false): String {
         synchronized(tokenLock) {
             val now = System.currentTimeMillis()
@@ -387,10 +278,6 @@ class SyncManager(
             if (fresh.idToken.isEmpty()) {
                 throw SessionTransient()
             }
-            // v1.10.8: respons refresh bisa tidak membawa
-            // refresh_token baru (tidak dirotasi) — pertahankan
-            // refresh token lama; JANGAN gagalkan refresh yang
-            // sudah menghasilkan ID token valid.
             val effective = if (fresh.refreshToken.isEmpty()) {
                 fresh.copy(refreshToken = refreshToken)
             } else {
@@ -401,19 +288,6 @@ class SyncManager(
         }
     }
 
-    /**
-     * Kredensial untuk Jamming Together (v1.10.6, HANYA tambahan —
-     * logika sesi/sinkron di atas tidak berubah): uid + nama + foto
-     * + ID token Firebase yang masih berlaku. Dipakai JamSessionManager
-     * untuk otorisasi REST Realtime Database (`?auth=`).
-     *
-     * v1.10.8: melempar [JamAuthInvalid] (refresh ditolak definitif /
-     * tidak ada refresh token) atau [JamAuthTransient] (gagal
-     * jaringan/server) — pemanggil WAJIB membedakannya: hanya
-     * Invalid yang boleh menampilkan "Session expired". Fungsi ini
-     * MEMBLOKIR (I/O jaringan) — hanya panggil dari Dispatcher.IO.
-     * Token TIDAK PERNAH di-log; pemanggil juga dilarang me-log-nya.
-     */
     fun jamCredentialsOrThrow(forceRefresh: Boolean = false): JamCredentials {
         val uid = secure.get(KEY_UID) ?: throw JamAuthInvalid()
         return try {
@@ -455,7 +329,6 @@ class SyncManager(
         secure.put(KEY_PHOTO, null)
     }
 
-    // ---- Perubahan lokal → push tertunda ------------------------------
 
     private fun onLocalChange(kind: LibraryChangeKind, changedIds: List<String>, removedIds: List<String>) {
         if (applyingRemote) return
@@ -468,8 +341,6 @@ class SyncManager(
         }
         for (id in changedIds) setMetaTs(meta, coll, docIdFor(id), now)
         store.saveSyncMeta(meta)
-        // Hapus eksplisit dicatat sebagai tombstone supaya ikut
-        // terhapus di cloud dan tidak bangkit lagi saat pull.
         if (removedIds.isNotEmpty() && (coll == "liked" || coll == "playlists")) {
             val tomb = store.syncTombstones()
             for (id in removedIds) {
@@ -491,7 +362,6 @@ class SyncManager(
         }
     }
 
-    /** Sinkron manual (tombol "Sinkronkan sekarang"). */
     fun syncNow(onMessage: (String) -> Unit = {}) {
         scope.launch {
             try {
@@ -511,14 +381,6 @@ class SyncManager(
         }
     }
 
-    /**
-     * Satu putaran sinkron penuh dengan RETRY-ON-401 (v1.10.7,
-     * AKAR MASALAH #2): ID token bisa kedaluwarsa DI TENGAH batch
-     * pull+push (puluhan request di jaringan lambat). Bila server
-     * menjawab 401, token di-refresh paksa SEKALI lalu seluruh
-     * putaran diulang; 401 kedua = sesi benar-benar tidak berlaku
-     * → [SessionInvalid]. 403 tidak pernah menghapus sesi.
-     */
     private fun syncNowInternal() {
         if (!SyncConfig.isConfigured) return
         val uid = secure.get(KEY_UID) ?: return
@@ -565,11 +427,10 @@ class SyncManager(
         }
     }
 
-    /** Isi satu putaran sinkron (pull/push) dengan token tertentu. Idempotent — aman diulang. */
     private fun runSyncWithToken(uid: String, idToken: String) {
         val firstSync = store.lastSyncAtMs() == 0L
+        pullYearStats(idToken, uid)
         if (firstSync) {
-            // Login pertama: data lokal naik dulu, baru tarik.
             pushAll(idToken, uid)
             pullAll(idToken, uid)
         } else {
@@ -584,7 +445,186 @@ class SyncManager(
         )
     }
 
-    // ---- Pull ----------------------------------------------------------
+
+    private fun pullYearStats(idToken: String, uid: String) {
+        if (store.yearAggregatesClearedAtMs() > 0L) return
+        val cloud = rest.listDocuments(uid, "yearstats", idToken)
+        if (cloud.isEmpty()) return
+        var merged: YearAggregates? = null
+        for (doc in cloud) {
+            val decoded = decodeYearStatsDoc(doc)
+            merged = if (merged == null) decoded
+            else YearAggregatesLogic.mergeMax(merged, decoded)
+        }
+        val incoming = merged ?: return
+        applyingRemote = true
+        try {
+            store.applyYearAggregatesFromCloud(incoming)
+        } finally {
+            applyingRemote = false
+        }
+    }
+
+    private fun pushYearStats(idToken: String, uid: String) {
+        if (store.yearAggregatesClearedAtMs() > 0L) {
+            val cloud = rest.listDocuments(uid, "yearstats", idToken)
+            if (cloud.isNotEmpty()) {
+                runCatching {
+                    rest.deleteDocuments(uid, "yearstats", cloud.map { it.docId }, idToken)
+                }
+            }
+            store.clearYearAggregatesClearedFlag()
+            return
+        }
+        val agg = store.yearAggregates()
+        if (agg.isEmpty) return
+        val now = System.currentTimeMillis()
+        for (year in YearAggregatesLogic.yearsOf(agg)) {
+            rest.upsertDocument(
+                uid, "yearstats", "year-$year",
+                encodeYearStatsDoc(YearAggregatesLogic.forYear(agg, year), now),
+                idToken,
+            )
+        }
+    }
+
+    private fun encodeYearStatsDoc(agg: YearAggregates, updatedAtMs: Long): JSONObject {
+        val o = JSONObject()
+        o.put("updatedAtMs", FirebaseRest.intField(updatedAtMs))
+        o.put("updatedAt", FirebaseRest.timestampField(updatedAtMs))
+        val days = agg.days.values.sortedBy { it.epochDay }.map { d ->
+            FirebaseRest.mapField(JSONObject().apply {
+                put("d", FirebaseRest.intField(d.epochDay))
+                put("p", FirebaseRest.intField(d.plays.toLong()))
+                put("m", FirebaseRest.intField(d.minutesMs))
+                put("k", FirebaseRest.intField(d.knownPlays.toLong()))
+            })
+        }
+        o.put("days", FirebaseRest.arrayField(days))
+        val artists = agg.artists.values.map { a ->
+            FirebaseRest.mapField(JSONObject().apply {
+                put("y", FirebaseRest.intField(a.year.toLong()))
+                put("k", FirebaseRest.stringField(a.key))
+                put("a", FirebaseRest.stringField(a.display))
+                put("p", FirebaseRest.intField(a.plays.toLong()))
+                put("m", FirebaseRest.intField(a.minutesMs))
+                put("n", FirebaseRest.intField(a.knownPlays.toLong()))
+                put("l", FirebaseRest.intField(a.lastAtMs))
+            })
+        }
+        o.put("artists", FirebaseRest.arrayField(artists))
+        val songs = agg.songs.values.map { s ->
+            FirebaseRest.mapField(JSONObject().apply {
+                put("y", FirebaseRest.intField(s.year.toLong()))
+                put("id", FirebaseRest.stringField(s.trackId))
+                put("t", FirebaseRest.stringField(s.title))
+                put("a", FirebaseRest.stringField(s.artist))
+                put("p", FirebaseRest.intField(s.plays.toLong()))
+                put("m", FirebaseRest.intField(s.minutesMs))
+                put("n", FirebaseRest.intField(s.knownPlays.toLong()))
+                put("l", FirebaseRest.intField(s.lastAtMs))
+            })
+        }
+        o.put("songs", FirebaseRest.arrayField(songs))
+        val parts = agg.dayParts.values.map { p ->
+            FirebaseRest.mapField(JSONObject().apply {
+                put("y", FirebaseRest.intField(p.year.toLong()))
+                put("p", FirebaseRest.stringField(p.part))
+                put("c", FirebaseRest.intField(p.plays.toLong()))
+            })
+        }
+        o.put("parts", FirebaseRest.arrayField(parts))
+        val active = agg.activeDays.sorted().map { d ->
+            FirebaseRest.intField(d)
+        }
+        o.put("active", FirebaseRest.arrayField(active))
+        val totals = agg.totals.values.map { t ->
+            FirebaseRest.mapField(JSONObject().apply {
+                put("y", FirebaseRest.intField(t.year.toLong()))
+                put("p", FirebaseRest.intField(t.plays.toLong()))
+                put("m", FirebaseRest.intField(t.minutesMs))
+                put("n", FirebaseRest.intField(t.knownPlays.toLong()))
+            })
+        }
+        o.put("totals", FirebaseRest.arrayField(totals))
+        return o
+    }
+
+    private fun decodeYearStatsDoc(doc: FirebaseRest.RawDocument): YearAggregates {
+        val f = doc.fields
+        val days = LinkedHashMap<Long, DayAgg>()
+        for (m in FirebaseRest.fieldMapList(f, "days")) {
+            val d = FirebaseRest.fieldLong(m, "d")
+            val p = FirebaseRest.fieldLong(m, "p").toInt()
+            if (d == 0L || p <= 0) continue
+            days[d] = DayAgg(
+                epochDay = d,
+                plays = p,
+                minutesMs = FirebaseRest.fieldLong(m, "m").coerceAtLeast(0L),
+                knownPlays = FirebaseRest.fieldLong(m, "k").toInt().coerceAtLeast(0),
+            )
+        }
+        val artists = LinkedHashMap<Pair<Int, String>, ArtistYearAgg>()
+        for (m in FirebaseRest.fieldMapList(f, "artists")) {
+            val key = FirebaseRest.fieldString(m, "k")
+            val p = FirebaseRest.fieldLong(m, "p").toInt()
+            if (key.isBlank() || p <= 0) continue
+            val y = FirebaseRest.fieldLong(m, "y").toInt()
+            artists[y to key] = ArtistYearAgg(
+                year = y, key = key,
+                display = FirebaseRest.fieldString(m, "a"),
+                plays = p,
+                minutesMs = FirebaseRest.fieldLong(m, "m").coerceAtLeast(0L),
+                knownPlays = FirebaseRest.fieldLong(m, "n").toInt().coerceAtLeast(0),
+                lastAtMs = FirebaseRest.fieldLong(m, "l"),
+            )
+        }
+        val songs = LinkedHashMap<Pair<Int, String>, SongYearAgg>()
+        for (m in FirebaseRest.fieldMapList(f, "songs")) {
+            val id = FirebaseRest.fieldString(m, "id")
+            val p = FirebaseRest.fieldLong(m, "p").toInt()
+            if (id.isBlank() || p <= 0) continue
+            val y = FirebaseRest.fieldLong(m, "y").toInt()
+            songs[y to id] = SongYearAgg(
+                year = y, trackId = id,
+                title = FirebaseRest.fieldString(m, "t"),
+                artist = FirebaseRest.fieldString(m, "a"),
+                plays = p,
+                minutesMs = FirebaseRest.fieldLong(m, "m").coerceAtLeast(0L),
+                knownPlays = FirebaseRest.fieldLong(m, "n").toInt().coerceAtLeast(0),
+                lastAtMs = FirebaseRest.fieldLong(m, "l"),
+            )
+        }
+        val dayParts = LinkedHashMap<Pair<Int, String>, DayPartAgg>()
+        for (m in FirebaseRest.fieldMapList(f, "parts")) {
+            val part = FirebaseRest.fieldString(m, "p")
+            val c = FirebaseRest.fieldLong(m, "c").toInt()
+            if (part.isBlank() || c <= 0) continue
+            val y = FirebaseRest.fieldLong(m, "y").toInt()
+            dayParts[y to part] = DayPartAgg(y, part, c)
+        }
+        val activeDays = HashSet<Long>()
+        val activeArr = f.optJSONObject("active")?.optJSONArray("values")
+        if (activeArr != null) {
+            for (i in 0 until activeArr.length()) {
+                val v = activeArr.optJSONObject(i)?.optString("integerValue")?.toLongOrNull()
+                if (v != null) activeDays += v
+            }
+        }
+        val totals = LinkedHashMap<Int, YearTotal>()
+        for (m in FirebaseRest.fieldMapList(f, "totals")) {
+            val y = FirebaseRest.fieldLong(m, "y").toInt()
+            val p = FirebaseRest.fieldLong(m, "p").toInt()
+            if (y == 0 || p <= 0) continue
+            totals[y] = YearTotal(
+                year = y, plays = p,
+                minutesMs = FirebaseRest.fieldLong(m, "m").coerceAtLeast(0L),
+                knownPlays = FirebaseRest.fieldLong(m, "n").toInt().coerceAtLeast(0),
+            )
+        }
+        return YearAggregates(days, artists, songs, dayParts, activeDays, totals)
+    }
+
 
     private fun pullAll(idToken: String, uid: String) {
         applyingRemote = true
@@ -622,11 +662,6 @@ class SyncManager(
             }
         }
         if (lastSync > 0) {
-            // Hilang di cloud + pernah di-push + tidak lebih baru
-            // dari sinkron terakhir + bukan tombstone → dihapus di
-            // perangkat lain. v1.10.4: item yang BELUM PERNAH
-            // di-push (metaTs == 0) TIDAK PERNAH dibuang di sini —
-            // cloud kosong tidak boleh menghapus playlist lokal.
             val removed = local.filter { pl ->
                 shouldDropOnPull(
                     metaTs(meta, "playlists", pl.id),
@@ -667,8 +702,6 @@ class SyncManager(
             }
         }
         if (lastSync > 0) {
-            // Sama seperti playlist (v1.10.4): lagu disukai yang
-            // belum pernah di-push tidak boleh dibuang oleh pull.
             val removed = local.filter { t ->
                 val did = docIdFor(t.id)
                 shouldDropOnPull(
@@ -690,7 +723,6 @@ class SyncManager(
     private fun pullHistory(idToken: String, uid: String) {
         val cloud = rest.listDocuments(uid, "history", idToken)
         val meta = store.syncMeta()
-        // Gabung lokal + cloud per videoId, pakai playedAt terbaru.
         val merged = LinkedHashMap<String, Pair<Track, Long>>()
         for (t in store.recentTracks()) {
             val did = docIdFor(t.id)
@@ -713,14 +745,13 @@ class SyncManager(
         store.saveSyncMeta(meta)
     }
 
-    // ---- Push ----------------------------------------------------------
 
     private fun pushAll(idToken: String, uid: String) {
         pushPlaylists(idToken, uid)
         pushLiked(idToken, uid)
         pushHistory(idToken, uid)
+        pushYearStats(idToken, uid)
         pushProfile(idToken, uid)
-        // Tombstone yang sudah di-push dibersihkan.
         store.saveSyncTombstones(JSONObject())
     }
 
@@ -778,7 +809,6 @@ class SyncManager(
             }
             rest.upsertDocument(uid, "history", did, encodeHistory(t, playedAt, ts), idToken)
         }
-        // Cloud dibatasi 50 riwayat terbaru — hapus sisanya.
         val cloud = rest.listDocuments(uid, "history", idToken)
         val byPlayed = cloud.sortedByDescending {
             FirebaseRest.fieldLong(it.fields, "playedAtMs")
@@ -801,7 +831,6 @@ class SyncManager(
         runCatching { rest.upsertDocument(uid, "meta", "profile", fields, idToken) }
     }
 
-    /** Hapus SELURUH data cloud user ini, lalu keluar (data lokal tetap). */
     fun deleteCloudData(onMessage: (String) -> Unit) {
         scope.launch {
             try {
@@ -809,8 +838,6 @@ class SyncManager(
                     emitMessage(onMessage, "Not signed in — no cloud data.")
                     return@launch
                 }
-                // Retry-on-401 seperti syncNowInternal: token bisa
-                // kedaluwarsa di tengah penghapusan batch.
                 var attempt = 0
                 var deleted = false
                 while (!deleted) {
@@ -846,9 +873,8 @@ class SyncManager(
         }
     }
 
-    /** Penghapusan dokumen cloud dengan token tertentu (idempotent). */
     private fun deleteCloudDataWithToken(uid: String, idToken: String) {
-        for (coll in listOf("playlists", "liked", "history")) {
+        for (coll in listOf("playlists", "liked", "history", "yearstats")) {
             val docs = rest.listDocuments(uid, coll, idToken)
             if (docs.isNotEmpty()) {
                 rest.deleteDocuments(uid, coll, docs.map { it.docId }, idToken)
@@ -857,7 +883,6 @@ class SyncManager(
         runCatching { rest.deleteDocument(uid, "meta", "profile", idToken) }
     }
 
-    // ---- Codec dokumen --------------------------------------------------
 
     private fun encodePlaylist(p: Playlist, resolver: Map<String, Track>, updatedAtMs: Long): JSONObject {
         val o = JSONObject()
@@ -947,9 +972,7 @@ class SyncManager(
         )
     }
 
-    // ---- Pembantu -------------------------------------------------------
 
-    /** Peta id → Track dari semua sumber lokal yang dikenal (untuk snapshot). */
     private fun knownTrackMap(): Map<String, Track> {
         val map = LinkedHashMap<String, Track>()
         for (t in store.likedTracks()) map[t.id] = t
@@ -978,7 +1001,6 @@ class SyncManager(
         tomb.optJSONObject(coll)?.has(docId) == true
 
     companion object {
-        /** ID dokumen Firestore untuk sebuah track — aman (tanpa "/"). */
         fun docIdFor(trackId: String): String {
             if (trackId.startsWith("ytm:")) {
                 val videoId = trackId.removePrefix("ytm:")

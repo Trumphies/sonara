@@ -1,27 +1,8 @@
 package com.sonara.app.data
 
-/**
- * Parsing teks tampilan YTM — MURNI (tanpa Android / org.json) supaya
- * harness bisa mengompilasinya mandiri. Sumber kebenaran: respons
- * search WEB_REMIX live (fixture harness148, 25 Nov 2026):
- * subtitle kolom kedua berbentuk "Lagu • Coldplay • 2,4 M pemutaran",
- * "Coldplay • 48 jt x ditonton • 4.32", "Single • Coldplay • 2003".
- *
- * Aturan jujur: angka HANYA dibaca bila bagiannya membawa kata
- * "pemutaran" (plays) atau "ditonton"/"views" (views). "460 jt
- * audiens bulanan" (artis) BUKAN hitungan putar dan diabaikan —
- * kalau tidak, baris artis akan tampil seolah paling sering diputar.
- */
 
-/** Hitungan putar/tonton hasil parse; count 0 = tidak ada angka yang sah. */
 data class CountInfo(val count: Long, val kind: String)
 
-/**
- * Durasi "3:45", "4.32" (locale id memakai titik), atau "1:02:03"
- * → ms. Bukan pola durasi → null. (Salinan perilaku parseDuration
- * lama di YoutubeMusicApi — diekstrak tanpa berubah supaya parser
- * radio + harness memakai aturan yang sama persis.)
- */
 fun parseDurationText(s: String): Long? {
     val t = s.trim()
     val normalized = if (t.matches(Regex("\\d{1,2}\\.\\d{2}"))) t.replace(".", ":") else t
@@ -36,12 +17,6 @@ fun parseDurationText(s: String): Long? {
 
 private val COUNT_RE = Regex("(\\d+(?:[.,]\\d+)?)\\s*(rb|jt|K|M|B)\\b")
 
-/**
- * Hitungan dari bagian-bagian subtitle (sudah di-split " • ").
- * Bentuk ringkas YTM: "48 jt", "1,1 jt", "2,4 M", "418 rb",
- * "1.2M", "500K". Koma maupun titik dibaca sebagai desimal
- * (bentuk ringkas tidak pernah memakai pemisah ribuan).
- */
 fun parseCountFromSubtitle(parts: List<String>): CountInfo {
     for (part in parts) {
         val lower = part.lowercase()
@@ -63,7 +38,6 @@ fun parseCountFromSubtitle(parts: List<String>): CountInfo {
     return CountInfo(0L, "")
 }
 
-/** Tahun rilis dari bagian subtitle ("Single • Coldplay • 2003"); 0 = tidak ada. */
 fun parseYearFromSubtitle(parts: List<String>): Int {
     val yearRe = Regex("^(19|20)\\d{2}$")
     for (part in parts) {
@@ -73,7 +47,6 @@ fun parseYearFromSubtitle(parts: List<String>): Int {
     return 0
 }
 
-/** Tampilan ringkas hitungan yang jujur: angka yang di-parse, dibulatkan tampil. */
 fun formatPlayCount(count: Long, kind: String): String {
     val num = when {
         count >= 1_000_000_000L -> {

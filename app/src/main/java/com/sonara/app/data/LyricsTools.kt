@@ -3,47 +3,21 @@ package com.sonara.app.data
 import org.json.JSONArray
 import org.json.JSONObject
 
-/**
- * Logika lirik batch 2 (v1.0.4) — MURNI, bisa diuji tanpa Compose.
- *
- * Batas data (dibuktikan probe live 25 Nov 2026, fixture di
- * harness149/fixtures/): LRCLIB TIDAK mengembalikan field terjemahan
- * atau romaji apa pun (79 entri, 4 lagu EN/JP/KR/ID — union key
- * identik, tanpa `translatedLyrics`/`romanizedLyrics`); endpoint
- * timedtext YouTube mengembalikan body KOSONG untuk semua bahasa dan
- * respons player TIDAK punya `captionTracks` — jadi terjemahan
- * per-baris, romaji, dan lirik-dari-caption TIDAK DIBANGUN (membangun
- * nya berarti mengarang data). Yang dibangun di sini: offset timing,
- * cari-di-lirik, edit lokal, pemilih sumber (dua sumber NYATA yang
- * sudah dipakai app: LRCLIB + lirik bawaan YouTube Music), dan gaya
- * tampilan lirik fullscreen.
- */
 
-/**
- * Offset timing lirik (v1.0.4): posisi efektif = posisi putar +
- * offset global + offset per-lagu. Offset TIDAK mengubah posisi
- * putar/pemutar — hanya baris aktif mana yang dianggap sedang
- * dinyanyikan (dan highlight per-kata).
- */
 object LyricsOffsetPolicy {
-    /** Langkah slider offset: 0,5 detik. */
     const val OFFSET_STEP_MS: Long = 500L
 
-    /** Offset maksimum per arah: 10 detik. */
     const val OFFSET_MAX_MS: Long = 10_000L
 
-    /** Jepit offset ke ±[OFFSET_MAX_MS]. */
     fun clampOffset(offsetMs: Long): Long =
         offsetMs.coerceIn(-OFFSET_MAX_MS, OFFSET_MAX_MS)
 
-    /** Posisi lirik efektif; tidak pernah negatif. */
     fun effectivePositionMs(
         positionMs: Long,
         globalOffsetMs: Long,
         perSongOffsetMs: Long,
     ): Long = (positionMs + globalOffsetMs + perSongOffsetMs).coerceAtLeast(0L)
 
-    /** Label offset untuk UI, mis. "+1.5s", "-0.5s", "0s". */
     fun offsetLabel(offsetMs: Long): String {
         if (offsetMs == 0L) return "0s"
         val sign = if (offsetMs > 0) "+" else "-"
@@ -54,9 +28,7 @@ object LyricsOffsetPolicy {
     }
 }
 
-/** Cari di dalam lirik yang sudah dimuat (v1.0.4) — substring, tak peduli kapital. */
 object LyricsFindPolicy {
-    /** Indeks baris yang mengandung [query]; query kosong = tidak ada. */
     fun findMatches(lines: List<LyricsApi.Line>, query: String): List<Int> {
         val q = query.trim()
         if (q.isEmpty()) return emptyList()
@@ -65,11 +37,6 @@ object LyricsFindPolicy {
         }
     }
 
-    /**
-     * Match berikutnya/sebelumnya dari [currentMatchPos] (posisi di
-     * dalam daftar [matches], -1 = belum ada); melingkar. -1 bila
-     * tidak ada match.
-     */
     fun nextMatch(matches: List<Int>, currentMatchPos: Int, forward: Boolean): Int {
         if (matches.isEmpty()) return -1
         return if (forward) {
@@ -80,14 +47,12 @@ object LyricsFindPolicy {
     }
 }
 
-/** Satu override edit lirik untuk satu lagu (lokal saja, tidak disinkron). */
 data class LyricsEdit(
     val kind: LyricsApi.Kind,
     val lines: List<LyricsApi.Line>,
     val savedAtMs: Long,
 )
 
-/** Codec JSON untuk [LyricsEdit] — dipakai LocalStore (pola yang sama dengan resume positions). */
 object LyricsEditCodec {
     fun editToJson(edit: LyricsEdit): String {
         val root = JSONObject()
@@ -150,13 +115,6 @@ object LyricsEditCodec {
         }
     }
 
-    /**
-     * Terapkan teks hasil edit ke [original]: teks per indeks, jumlah
-     * baris tetap; baris yang teks barunya kosong DIBUANG; timestamp
-     * dipertahankan; timing per-kata dibuang HANYA pada baris yang
-     * teksnya berubah (timing kata lama tidak lagi cocok dengan teks
-     * baru — mempertahankannya berarti highlight kata yang salah).
-     */
     fun applyEdit(
         original: List<LyricsApi.Line>,
         editedTexts: List<String>,
@@ -170,7 +128,6 @@ object LyricsEditCodec {
     }
 }
 
-/** Codec JSON untuk peta offset per-lagu: {trackId: offsetMs}. */
 object LyricsOffsetsCodec {
     fun toJson(offsets: Map<String, Long>): String {
         val root = JSONObject()
@@ -195,7 +152,6 @@ object LyricsOffsetsCodec {
     }
 }
 
-/** Urutan sumber yang dicoba untuk satu preferensi (v1.0.4). */
 object LyricsSourceOrder {
     fun fetchOrder(pref: LyricsApi.LyricsSource): List<LyricsApi.LyricsSource> {
         return when (pref) {
@@ -210,12 +166,10 @@ object LyricsSourceOrder {
     }
 }
 
-/** Gaya tampilan lirik fullscreen (v1.0.4): ukuran teks saja — warna + follow sama. */
 enum class LyricsStyle(val fontSizeSp: Int, val lineHeightSp: Int) {
     STANDARD(22, 28),
     LARGE(30, 38),
 }
 
-/** True bila ada baris yang membawa timing per-kata ASLI dari sumber. */
 fun hasWordTimings(lines: List<LyricsApi.Line>): Boolean =
     lines.any { it.words.isNotEmpty() }

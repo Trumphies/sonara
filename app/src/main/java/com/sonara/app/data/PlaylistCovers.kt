@@ -10,22 +10,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
 
-/**
- * Local storage for user-playlist cover images (v1.10.41).
- *
- * A picked gallery image is copied — never referenced — into
- * app-private storage: the photo-picker Uri grant is not guaranteed
- * to survive a restart, and a private copy keeps the cover working
- * offline forever. Covers are keyed by playlist id, so rename and
- * reorder keep them automatically. No cloud sync: covers stay on
- * this device (see [PlaylistCoverPolicy]).
- *
- * All file work here MUST run off the main thread (decode + JPEG
- * encode of a gallery photo). Every function is failure-tolerant:
- * a bad image returns false / is ignored, never crashes the UI.
- */
 
-/** App-private directory holding one `<playlistId>.jpg` per cover. */
 fun playlistCoverDir(context: Context): File =
     File(context.filesDir, PlaylistCoverPolicy.DIR_NAME)
         .also { if (!it.exists()) it.mkdirs() }
@@ -36,7 +21,6 @@ fun playlistCoverFile(context: Context, playlistId: String): File =
 fun playlistCoverExists(context: Context, playlistId: String): Boolean =
     playlistCoverFile(context, playlistId).exists()
 
-/** Delete one playlist's cover file (playlist deletion). Ignores errors. */
 fun deletePlaylistCover(context: Context, playlistId: String) {
     try {
         playlistCoverFile(context, playlistId).delete()
@@ -44,10 +28,6 @@ fun deletePlaylistCover(context: Context, playlistId: String) {
     }
 }
 
-/**
- * Delete cover files whose playlist no longer exists (e.g. removed
- * by a cloud sync pull). Files for live ids are never touched.
- */
 fun prunePlaylistCovers(context: Context, liveIds: Collection<String>) {
     val keep = liveIds.mapTo(HashSet()) { PlaylistCoverPolicy.fileNameFor(it) }
     val dir = playlistCoverDir(context)
@@ -61,12 +41,6 @@ fun prunePlaylistCovers(context: Context, liveIds: Collection<String>) {
     }
 }
 
-/**
- * Decode [source], downscale so the longest side is at most
- * [PlaylistCoverPolicy.MAX_DIMENSION_PX], bake in the EXIF
- * orientation, and write a JPEG to [dest] atomically (temp file +
- * rename). Returns false on any failure; [dest] is untouched then.
- */
 private fun writeCoverImage(context: Context, source: Uri, dest: File): Boolean {
     return try {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -100,8 +74,6 @@ private fun writeCoverImage(context: Context, source: Uri, dest: File): Boolean 
                 bitmap = scaled
             }
         }
-        // EXIF orientation (fresh stream: decoding consumed the earlier
-        // ones). A sideways phone photo must be stored upright.
         val rotation = try {
             context.contentResolver.openInputStream(source)?.use { stream ->
                 when (
@@ -158,11 +130,6 @@ private fun writeCoverImage(context: Context, source: Uri, dest: File): Boolean 
     }
 }
 
-/**
- * Copy a picked image into a uniquely-named staging file in the
- * cache dir. The caller commits it with [commitCoverFile] or
- * discards it with [discardCoverFile]. Returns null on failure.
- */
 fun stagePlaylistCover(context: Context, source: Uri): File? {
     val staging = File(
         context.cacheDir,
@@ -177,10 +144,6 @@ fun stagePlaylistCover(context: Context, source: Uri): File? {
     }
 }
 
-/**
- * Move a staged file into place as [playlistId]'s cover. The staged
- * file is consumed (renamed, or copied + deleted as a fallback).
- */
 fun commitCoverFile(context: Context, playlistId: String, staged: File): Boolean {
     val dest = playlistCoverFile(context, playlistId)
     return try {
@@ -196,7 +159,6 @@ fun commitCoverFile(context: Context, playlistId: String, staged: File): Boolean
     }
 }
 
-/** Delete a staging file that was never committed (dialog cancelled). */
 fun discardCoverFile(staged: File?) {
     if (staged == null) return
     try {

@@ -2,23 +2,6 @@ package com.sonara.app.data
 
 import org.json.JSONArray
 
-/**
- * Segmen SponsorBlock — MURNI. Bentuk respons mengikuti API publik
- * SponsorBlock (sponsor.ajay.app/api/skipSegments): array objek
- * {category, segment:[startSec,endSec], UUID, ...}. HANYA kategori
- * yang mengubah pengalaman musik yang dipakai: sponsor, intro,
- * outro, selfpromo, music_offtopic (bagian non-musik), interaction
- * (pengingat interaksi). Kategori lain (chapter, poi_*, filler,
- * ...) diabaikan — bukan ditebak.
- *
- * Kejujuran data: API mengembalikan HTTP 404 "Not Found" bila video
- * tidak punya segmen di kategori yang diminta — itu jawaban sah
- * (daftar kosong), BUKAN error. Tidak ada segmen = tidak ada
- * perilaku skip sama sekali. Belum ada payload segmen sungguhan
- * yang berhasil diambil dari VM (semua videoId yang di-probe
- * mengembalikan 404) — perilaku skip dibuktikan harness dari bentuk
- * respons yang didokumentasikan, dan HP adalah pembuktian akhirnya.
- */
 data class SponsorSegment(
     val startSec: Double,
     val endSec: Double,
@@ -29,7 +12,6 @@ val SPONSORBLOCK_CATEGORIES: Set<String> = setOf(
     "sponsor", "intro", "outro", "selfpromo", "music_offtopic", "interaction",
 )
 
-/** Parse body JSON array API; entri rusak / kategori tak dikenal dilewati. */
 fun parseSegments(body: String): List<SponsorSegment> {
     if (body.isBlank()) return emptyList()
     return try {
@@ -52,13 +34,6 @@ fun parseSegments(body: String): List<SponsorSegment> {
     }
 }
 
-/**
- * Keputusan skip pada satu posisi putar (detik): bila posisi berada
- * di dalam sebuah segmen → detik AKHIR segmen itu (lompat ke sana);
- * di luar semua segmen → null (tidak ada lompatan). Segmen yang
- * tumpang tindih diselesaikan ke ujung terjauh yang menutupi posisi
- * — tidak pernah lompat mundur.
- */
 fun decideSkip(positionSec: Double, segments: List<SponsorSegment>): Double? {
     var target: Double? = null
     for (seg in segments) {

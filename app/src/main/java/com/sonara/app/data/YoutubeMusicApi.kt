@@ -6,56 +6,29 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-/**
- * YouTube Music — dua jalur, keduanya signed-out (tanpa login / API key):
- *
- * 1. SEARCH — API web yang dipakai situs music.youtube.com sendiri
- *    (InnerTube, client WEB_REMIX). Jalur TIDAK RESMI (tidak ada API
- *    publik YTM). Diverifikasi dari VM 2026-11-20: POST search
- *    mengembalikan HTTP 200 + 31 hasil untuk "coldplay yellow".
- *
- * 2. STREAM — player API YouTube persis seperti MixMusic
- *    (fzn0x/mixmusic, internal/stream/innertube.go): sebagai aplikasi
- *    YouTube untuk visionOS (client VISIONOS 1.02), signed-out, dengan
- *    visitor ID yang diminta dulu lewat endpoint visitor_id dan dikirim
- *    balik. YouTube menjawab dengan stream Opus (itag 251) yang URL-nya
- *    langsung bisa diputar — tanpa signature untuk dipecahkan, tanpa
- *    tantangan — dan tanpa iklan pre-roll. Diputar native oleh Media3
- *    ExoPlayer, BUKAN lewat embed WebView. Diverifikasi dari VM
- *    2026-11-20: visitor_id OK, player OK (playability OK, 23 format,
- *    Opus 251 URL langsung, tanpa signatureCipher), Range-check
- *    bytes=0-0 → HTTP 206.
- *
- * v1.0 dulu memutar YTM lewat embed IFrame di WebView 1×1 dp yang
- * tersembunyi — di HP user semua fungsi YTM error: embed tidak pernah
- * memberi error yang jelas (script IFrame gagal dimuat = diam saja),
- * dan banyak video musik tidak bisa di-embed. Karena itu v1.1
- * memutar lewat stream langsung; embed hanya fallback terakhir kalau
- * stream langsung gagal.
- *
- * Batasan jujur: YouTube bisa mengubah API ini kapan saja; sebagian
- * lagu (khusus anak-anak, khusus member, khusus dewasa login) tidak
- * diberi stream oleh client ini — fungsi mengembalikan Result.failure
- * dengan alasan yang jelas, bukan data karangan. Kunci API di bawah
- * adalah kunci publik client web YouTube yang tertanam di setiap
- * halaman youtube.com — BUKAN kredensial rahasia.
- */
 class YoutubeMusicApi(
     private val http: OkHttpClient = SonaraHttp.defaultHttp(),
 ) {
     companion object {
-        /** Kunci publik client web YouTube (ada di source youtube.com). */
         private const val WEB_API_KEY = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8"
         private const val SEARCH_URL =
             "https://music.youtube.com/youtubei/v1/search?key=$WEB_API_KEY"
+
+        private val SEARCH_FILTER_PARAMS = listOf(
+            "songs" to "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D",
+            "videos" to "EgWKAQIQAWoKEAkQChAFEAMQBA%3D%3D",
+            "albums" to "EgWKAQIYAWoKEAkQChAFEAMQBA%3D%3D",
+            "artists" to "EgWKAQIgAWoKEAkQChAFEAMQBA%3D%3D",
+            "playlists" to "EgeKAQQoAEABagoQCRAKEAUQAxAE",
+        )
         private const val PLAYER_BASE = "https://www.youtube.com/youtubei/v1"
 
-        // --- Client visionOS, PERSIS seperti MixMusic (innertube.go) ---
         private const val VISION_NAME = "VISIONOS"
         private const val VISION_VERSION = "1.02"
-        private const val VISION_NUMBER = "101" // X-YouTube-Client-Name
+        private const val VISION_NUMBER = "101" 
         private const val VISION_AGENT =
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 " +
                 "(KHTML, like Gecko) Version/26.0 Safari/605.1.15"
@@ -64,10 +37,6 @@ class YoutubeMusicApi(
         private const val VISION_OS = "visionOS"
         private const val VISION_OS_VERSION = "26.5.23O471"
 
-        // --- Client fallback (v1.10.1): bila visionOS tidak memberi
-        // format, coba WEB → ANDROID → TVHTML5 sebelum menyerah.
-        // Nama/versi/UA adalah nilai publik client web YouTube yang
-        // sama dipakai situs/aplikasi YouTube sendiri.
         private const val WEB_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
@@ -77,10 +46,6 @@ class YoutubeMusicApi(
         private val JSON = "application/json".toMediaType()
     }
 
-    /**
-     * Satu client InnerTube. [useVisitor] hanya untuk visionOS
-     * (client lain tidak memakai visitorData yang sama).
-     */
     private data class InnertubeClient(
         val name: String,
         val version: String,
@@ -94,7 +59,6 @@ class YoutubeMusicApi(
         val useVisitor: Boolean = false,
     )
 
-    /** Urutan coba client stream: utama dulu, fallback sesudahnya. */
     private val streamClients = listOf(
         InnertubeClient(
             VISION_NAME, VISION_VERSION, VISION_NUMBER, VISION_AGENT,
@@ -117,21 +81,16 @@ class YoutubeMusicApi(
         val isSong: Boolean,
         val explicit: Boolean,
         val imageUrl: String? = null,
-        /** browseId artis (UC…) dari run artis — null bila hasil tidak membawanya. */
         val artistBrowseId: String? = null,
-        /** Hitungan putar/tonton dari subtitle (v1.0.3); 0 = tidak dibawa respons. */
         val playCount: Long = 0,
-        /** "plays"/"views"/"" — lihat MediaTextParse. */
         val countKind: String = "",
-        /** Tahun rilis dari subtitle; 0 = tidak ada. */
         val year: Int = 0,
-        /** Episode podcast (v1.0.5): subtitle "Episode • <tanggal> • <Acara>". */
         val isPodcastEpisode: Boolean = false,
-        /** Nama acara episode (bagian terakhir subtitle); "" bila bukan episode. */
         val podcastShowTitle: String = "",
+        val kind: String = "track",
+        val browseId: String? = null,
     )
 
-    /** Stream audio langsung yang sudah dicek bisa diunduh (Range 0-0). */
     data class YtmStream(
         val url: String,
         val itag: Int,
@@ -139,15 +98,12 @@ class YoutubeMusicApi(
         val durationMs: Long,
         val isLive: Boolean = false,
         val hlsManifestUrl: String? = null,
-        /** Bitrate format terpilih (bps, dari adaptiveFormats); 0 = tidak dilaporkan. */
         val bitrate: Int = 0,
     )
 
-    /** Kualitas audio yang diminta user (di-set PlayerManager dari LocalStore). */
     @Volatile
     var audioQuality: AudioQuality = AudioQuality.BEST
 
-    // ---- visitor ID (MixMusic: disimpan 6 jam, dipakai ulang) ----
 
     @Volatile
     private var cachedVisitor: String? = null
@@ -160,21 +116,11 @@ class YoutubeMusicApi(
         .readTimeout(8, TimeUnit.SECONDS)
         .build()
 
-    /**
-     * Client gate Range-check (v1.10.1): timeout HARUS longgar —
-     * byte pertama googlevideo dari jaringan lambat (VM: ~6 detik)
-     * membuat gate 4 detik gagal total dan semua lagu jatuh ke HLS
-     * (terbukti lewat salinan debug terinstrumentasi, 22 Nov 2026:
-     * gate 4s → 251/250/249 semua false; gate 15s → 250 true).
-     * 10s/12s memberi ruang untuk jaringan HP yang lambat tanpa
-     * menggantung resolve terlalu lama.
-     */
     private val gateHttp: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
         .build()
 
-    /** Konteks client InnerTube untuk [client] (semua client sama bentuknya). */
     private fun clientContext(client: InnertubeClient, visitor: String?): JSONObject {
         val c = JSONObject().apply {
             put("clientName", client.name)
@@ -212,8 +158,6 @@ class YoutubeMusicApi(
     private fun visionHeaders(visitor: String?): Request.Builder =
         clientHeaders(streamClients[0], visitor)
 
-    /** Body request /player — sama untuk semua client (field wajib:
-     * playbackContext + contentCheckOk + racyCheckOk). */
     private fun playerRequestBody(
         videoId: String,
         client: InnertubeClient,
@@ -238,7 +182,6 @@ class YoutubeMusicApi(
         }.toString().toRequestBody(JSON)
     }
 
-    /** POST /player untuk satu client; gagal HTTP/jaringan = failure (coba client lain). */
     private fun playerResponse(
         videoId: String,
         client: InnertubeClient,
@@ -263,7 +206,6 @@ class YoutubeMusicApi(
         }
     }
 
-    /** Minta visitor ID baru ke YouTube (endpoint visitor_id). */
     private fun fetchVisitorId(): String? {
         return try {
             val body = JSONObject().apply {
@@ -301,27 +243,17 @@ class YoutubeMusicApi(
         cachedVisitorAtMs = 0L
     }
 
-    // ---- stream langsung (player API visionOS) ----
 
-    /**
-     * Ambil stream audio langsung untuk sebuah videoId.
-     * Retry 1x dengan visitor ID baru kalau YouTube menolak (pola
-     * MixMusic: visitor ID yang tidak dipercaya diganti).
-     * Pembungkus [resolveStreamDetailed] — pemanggil lama tidak berubah.
-     */
     fun resolveStream(videoId: String): Result<YtmStream> =
         resolveStreamDetailed(videoId).result
 
-    /** Rantai resolve + jejak langkahnya (dipakai sheet "Track info", v1.0.3). */
     data class ResolveOutcome(val result: Result<YtmStream>, val trace: ResolveTrace)
 
     fun resolveStreamDetailed(videoId: String): ResolveOutcome {
         val attempts = ArrayList<ResolveAttempt>()
-        // Mesin Go asli MixMusic dulu (stream langsung visionOS).
         val go = GoEngine.resolveStream(videoId)
         if (go.isSuccess) {
             val stream = go.getOrThrow()
-            // Cek seperti jalur Kotlin: minta byte pertama dulu.
             if (stream.isLive || streamServes(stream.url)) {
                 attempts += ResolveAttempt(
                     "Go engine",
@@ -338,28 +270,14 @@ class YoutubeMusicApi(
         }
         val first = resolveStreamOnce(videoId, visitorId(), attempts)
         if (first.isSuccess) return ResolveOutcome(first, ResolveTrace(attempts))
-        // Sekali coba lagi dengan visitor baru — kalau tetap gagal, itu
-        // jawabannya (bukan network sesaat).
         dropVisitor()
         attempts += ResolveAttempt("New visitor ID", "requested; retrying the client chain")
         val second = resolveStreamOnce(videoId, visitorId(), attempts)
         if (second.isSuccess) return ResolveOutcome(second, ResolveTrace(attempts))
-        return ResolveOutcome(first, ResolveTrace(attempts)) // error pertama (paling informatif)
+        return ResolveOutcome(first, ResolveTrace(attempts)) 
     }
 
-    // ---- deskripsi video untuk sheet History (v1.10.18) ----
-    // Deskripsi diambil dari /player visionOS yang sama dengan
-    // resolve audio (pola retry visitor yang sama). Hanya
-    // shortDescription yang dibaca — teks ditampilkan VERBATIM di
-    // sheet History dengan label sumbernya, tidak pernah diolah
-    // menjadi narasi. Kosong/gagal = tidak ada blok deskripsi
-    // (bukan error yang ditampilkan ke user).
 
-    /**
-     * Ambil shortDescription video dari /player visionOS.
-     * Null = tidak ada deskripsi yang bisa dipakai (gagal, status
-     * bukan OK, atau deskripsinya kosong).
-     */
     fun fetchVideoDescription(videoId: String): String? {
         val first = fetchVideoDescriptionOnce(videoId, visitorId())
         if (first != null) return first
@@ -381,21 +299,13 @@ class YoutubeMusicApi(
         return desc.trim().takeIf { it.isNotEmpty() }
     }
 
-    // ---- metadata video untuk link YTM (v1.10.21) ----
-    // Judul + artis + durasi + artwork dibaca dari videoDetails
-    // endpoint /player yang SAMA dengan resolve audio (pola retry
-    // visitor yang sama dengan fetchVideoDescription). Tanpa judul
-    // = gagal — tidak ada track karangan yang dibuat dari videoId
-    // saja.
 
-    /** Metadata video dari videoDetails; gagal = failure. */
     data class VideoMeta(
         val videoId: String,
         val title: String,
         val artist: String,
         val durationMs: Long,
         val imageUrl: String?,
-        /** True bila videoDetails menandai konten live (v1.0.3). */
         val isLive: Boolean = false,
     )
 
@@ -452,7 +362,6 @@ class YoutubeMusicApi(
         )
     }
 
-    /** Konversi hasil pencarian/profil artis menjadi [Track] yang bisa diputar. */
     fun trackFromResult(r: YtmResult): Track = Track(
         id = "ytm:${r.videoId}",
         title = r.title,
@@ -472,18 +381,6 @@ class YoutubeMusicApi(
         podcastShowTitle = r.podcastShowTitle.takeIf { it.isNotBlank() },
     )
 
-    /**
-     * Satu percobaan resolve (v1.10.1, jauh lebih bandel dari v1.10):
-     * coba client berurutan (VISIONOS → WEB → ANDROID → TVHTML5);
-     * tiap client yang menjawab OK dicoba rantai format audionya
-     * (Opus 251/250/249 → AAC 140 → format lain, masing-masing
-     * di-gate Range 0-0, maks 3 gate per client). Bila tidak ada
-     * format DASH yang lolos gate, fallback ke manifest HLS, lalu
-     * ke kandidat DASH terbaik tanpa gate (ExoPlayer yang
-     * memvalidasi; error putar ditangani jujur di PlayerManager).
-     * Pembatasan playability yang sah (dihapus/usia/wilayah/login)
-     * tetap dilaporkan apa adanya — tidak dipaksa.
-     */
     private fun resolveStreamOnce(
         videoId: String,
         visitor: String?,
@@ -554,7 +451,6 @@ class YoutubeMusicApi(
                 bestUngatedClient = client.name
                 bestUngatedDurationMs = durationMs
             }
-            // Lapis 1: gate maks 3 kandidat pertama client ini.
             var gated = false
             for (f in candidates.take(3)) {
                 val url = f.optString("url", "")
@@ -588,8 +484,6 @@ class YoutubeMusicApi(
                 )
             }
         }
-        // Lapis 2: manifest HLS (non-live) — endpoint terpisah yang
-        // biasanya tetap memberi stream walau format DASH ditolak.
         val hls = firstHls
         if (hls != null) {
             attempts += ResolveAttempt("HLS manifest", "OK — HLS manifest (fallback)")
@@ -604,8 +498,6 @@ class YoutubeMusicApi(
                 ),
             )
         }
-        // Lapis 3: kandidat DASH terbaik tanpa gate — ExoPlayer yang
-        // memutuskan; kalau gagal, PlayerManager re-resolve + pesan jujur.
         val ungated = bestUngated
         if (ungated != null) {
             attempts += ResolveAttempt(
@@ -637,15 +529,6 @@ class YoutubeMusicApi(
         )
     }
 
-    /**
-     * Rantai kandidat format audio sesuai kualitas yang diminta user
-     * (v1.10.1; dulu [pickAudioFormat] hanya mengambil SATU format —
-     * kalau URL-nya ditolak, resolve langsung gagal total).
-     * BEST → Opus bitrate tertinggi dulu (251/250/249), lalu AAC 140,
-     * lalu format audio lain; DATA_SAVER → AAC 140 dulu. Format tanpa
-     * URL langsung (butuh signature) dan format DRC dibuang. Maks 6
-     * kandidat supaya rantai tetap cepat.
-     */
     private fun audioCandidates(formats: JSONArray): List<JSONObject> {
         val opus = ArrayList<JSONObject>()
         var aac140: JSONObject? = null
@@ -653,8 +536,8 @@ class YoutubeMusicApi(
         for (i in 0 until formats.length()) {
             val f = formats.optJSONObject(i) ?: continue
             val url = f.optString("url", "")
-            if (url.isBlank()) continue // butuh signature — lewati
-            if (f.optBoolean("isDrc", false)) continue // dinamika ditekan
+            if (url.isBlank()) continue 
+            if (f.optBoolean("isDrc", false)) continue 
             val mime = f.optString("mimeType", "")
             if (!mime.startsWith("audio/")) continue
             when {
@@ -677,7 +560,6 @@ class YoutubeMusicApi(
         return ordered.take(6)
     }
 
-    /** Minta byte pertama stream (Range 0-0): harus 206/200. */
     private fun streamServes(url: String): Boolean {
         return try {
             val req = Request.Builder()
@@ -703,7 +585,6 @@ class YoutubeMusicApi(
                 "This song only plays when signed in to YouTube."
             status == "AGE_VERIFICATION_REQUIRED" || status == "AGE_GATE" ->
                 "This song is age-restricted to signed-in YouTube users."
-            // v1.10.1: bedakan alasan dari teks reason, bukan satu pesan generik.
             reasonLower.contains("age") || reasonLower.contains("dewasa") ->
                 "This song is age-restricted — it only plays when signed in to YouTube."
             reasonLower.contains("country") || reasonLower.contains("region") ||
@@ -738,38 +619,26 @@ class YoutubeMusicApi(
         }
     }
 
-    // ---- search (WEB_REMIX, verified) ----
-    //
-    // v1.10.4: `gl`/`hl` bisa diubah pemanggil — default "ID"/"id"
-    // seperti sebelumnya, supaya pencarian biasa user tidak berubah.
-    // v1.10.25: feed Beranda/Browse/mood memakai gl="ID", hl="id" +
-    // forceKotlin (pola Charts 10.19); feed global hanya lewat chip
-    // Global di Charts (gl="US", hl="en").
 
-    /**
-     * v1.10.18: [forceKotlin] melewati mesin Go — Go hanya menerima
-     * query dan MENGABAIKAN gl/hl, jadi Charts yang butuh region
-     * (Indonesia vs Global) harus memaksa jalur Kotlin yang
-     * menghormati gl/hl. Jalur pencarian biasa tidak berubah
-     * (Go dulu, fallback Kotlin).
-     */
     fun search(
         query: String,
         gl: String = "ID",
         hl: String = "id",
         forceKotlin: Boolean = false,
+        includeCollections: Boolean = false,
     ): Result<List<Track>> {
-        return searchRaw(query, gl, hl, forceKotlin).map { results ->
+        return searchRaw(query, gl, hl, forceKotlin, includeCollections).map { results ->
             results.map { r ->
                 Track(
-                    id = "ytm:${r.videoId}",
+                    id = if (r.kind == "track") "ytm:${r.videoId}"
+                    else "collection:${r.kind}:${r.browseId}",
                     title = r.title,
                     artist = r.artist,
                     album = "",
                     source = Source.YOUTUBE_MUSIC,
                     engine = Engine.YOUTUBE,
                     durationMs = r.durationMs,
-                    youtubeVideoId = r.videoId,
+                    youtubeVideoId = r.videoId.takeIf { r.kind == "track" && it.isNotBlank() },
                     imageUrl = r.imageUrl,
                     explicit = r.explicit,
                     artistBrowseId = r.artistBrowseId,
@@ -778,6 +647,8 @@ class YoutubeMusicApi(
                     year = r.year,
                     isPodcastEpisode = r.isPodcastEpisode,
                     podcastShowTitle = r.podcastShowTitle.takeIf { it.isNotBlank() },
+                    collectionBrowseId = r.browseId.takeIf { r.kind != "track" },
+                    collectionKind = r.kind.takeIf { it != "track" },
                 )
             }
         }
@@ -788,27 +659,82 @@ class YoutubeMusicApi(
         gl: String = "ID",
         hl: String = "id",
         forceKotlin: Boolean = false,
+        includeCollections: Boolean = false,
     ): Result<List<YtmResult>> {
-        // Mesin Go asli MixMusic dulu; gagal -> implementasi Kotlin (v1.1).
-        // v1.10.19: hasil di-dedupe per videoId di titik ini (satu-satunya
-        // pintu keluar kedua jalur) — satu video dua kali dalam satu
-        // daftar adalah bug data DAN pemicu crash key duplikat di LazyColumn.
         val result: Result<List<YtmResult>> = if (!forceKotlin) {
-            val go = GoEngine.searchYtm(query)
-            if (go.isSuccess) {
-                go
+            if (includeCollections) {
+                val goAll = GoEngine.searchAllYtm(query)
+                if (goAll.isSuccess) {
+                    goAll
+                } else {
+                    val first = searchRawFiltered(query, gl, hl)
+                    if (first.isSuccess) first else searchRawFiltered(query, gl, hl)
+                }
+            } else {
+                val go = GoEngine.searchYtm(query)
+                if (go.isSuccess) {
+                    go
+                } else {
+                    val first = searchRawOnce(query, gl, hl)
+                    if (first.isSuccess) first else searchRawOnce(query, gl, hl)
+                }
+            }
+        } else {
+            if (includeCollections) {
+                val first = searchRawFiltered(query, gl, hl)
+                if (first.isSuccess) first else searchRawFiltered(query, gl, hl)
             } else {
                 val first = searchRawOnce(query, gl, hl)
                 if (first.isSuccess) first else searchRawOnce(query, gl, hl)
             }
-        } else {
-            val first = searchRawOnce(query, gl, hl)
-            if (first.isSuccess) first else searchRawOnce(query, gl, hl)
         }
-        return result.map { list -> list.distinctBy { it.videoId } }
+        return result.map { list ->
+            list.distinctBy {
+                if (it.videoId.isNotBlank()) "v:${it.videoId}"
+                else "${it.kind}:${it.browseId ?: it.title}"
+            }
+        }
     }
 
-    private fun searchRawOnce(query: String, gl: String, hl: String): Result<List<YtmResult>> {
+    private fun searchRawFiltered(
+        query: String,
+        gl: String,
+        hl: String,
+    ): Result<List<YtmResult>> {
+        val pool = Executors.newFixedThreadPool(SEARCH_FILTER_PARAMS.size)
+        try {
+            val futures = SEARCH_FILTER_PARAMS.map { (filterKind, params) ->
+                pool.submit<Result<List<YtmResult>>> {
+                    searchRawOnce(query, gl, hl, params, classifyCollections = true, filterKind = filterKind)
+                }
+            }
+            val settled = futures.map { runCatching { it.get(35, TimeUnit.SECONDS) }.getOrNull() }
+            val okLists = settled.filter { it?.isSuccess == true }
+            if (okLists.isEmpty()) {
+                val err = settled.firstOrNull { it?.isFailure == true }
+                    ?.exceptionOrNull()
+                return Result.failure(
+                    err ?: IllegalStateException("YouTube Music search failed."),
+                )
+            }
+            return Result.success(okLists.flatMap { it!!.getOrThrow() })
+        } catch (e: Exception) {
+            return Result.failure(
+                IllegalStateException("YouTube Music search failed: ${friendly(e)}"),
+            )
+        } finally {
+            pool.shutdown()
+        }
+    }
+
+    private fun searchRawOnce(
+        query: String,
+        gl: String,
+        hl: String,
+        params: String? = null,
+        classifyCollections: Boolean = false,
+        filterKind: String = "songs",
+    ): Result<List<YtmResult>> {
         return try {
             val body = JSONObject().apply {
                 put("context", JSONObject().apply {
@@ -820,6 +746,7 @@ class YoutubeMusicApi(
                     })
                 })
                 put("query", query)
+                if (params != null) put("params", params)
             }.toString().toRequestBody(JSON)
             val req = Request.Builder()
                 .url(SEARCH_URL)
@@ -837,7 +764,7 @@ class YoutubeMusicApi(
                         ),
                     )
                 }
-                Result.success(parseSearch(JSONObject(text)))
+                Result.success(parseSearch(JSONObject(text), classifyCollections, filterKind))
             }
         } catch (e: Exception) {
             Result.failure(
@@ -846,15 +773,6 @@ class YoutubeMusicApi(
         }
     }
 
-    /**
-     * POST /youtubei/v1/browse (WEB_REMIX) untuk halaman artis/album
-     * (v1.10.18, profil artis + About artis untuk sheet History).
-     * Mengembalikan JSON mentah — parsing ada di ArtistApi supaya
-     * bisa diuji murni dari fixture. Pola request sama seperti
-     * searchRawOnce (client WEB_REMIX + gl/hl).
-     * v1.10.33: [params] untuk endpoint berparameter (halaman
-     * kategori genre FEmusic_moods_and_genres_category).
-     */
     fun browse(
         browseId: String,
         gl: String = "ID",
@@ -899,12 +817,6 @@ class YoutubeMusicApi(
         }
     }
 
-    /**
-     * Halaman lanjutan /browse dari token continuation (v1.0.5,
-     * paginasi episode halaman acara podcast): body yang sama, field
-     * `continuation` menggantikan `browseId`. Terverifikasi dari VM
-     * 25 Nov 2026: HTTP 200, 100 episode + token berikutnya.
-     */
     fun browseContinuation(token: String): Result<JSONObject> {
         return try {
             val body = JSONObject().apply {
@@ -943,14 +855,6 @@ class YoutubeMusicApi(
         }
     }
 
-    /**
-     * Baris acara podcast (MPSP…) dari /search (v1.0.5): request yang
-     * sama dengan searchRawOnce, parsing HANYA baris acara
-     * (PodcastApi.parseSearchShows). Dipanggil terpisah dari search()
-     * supaya acara muncul apa pun mesin search yang menjawab (jalur Go
-     * tidak mengembalikan baris acara) — dipakai layar Search saja.
-     * Gagal = daftar kosong (acara adalah pelengkap, bukan hasil utama).
-     */
     fun searchShows(query: String): List<PodcastShowRow> {
         if (query.isBlank()) return emptyList()
         return try {
@@ -981,13 +885,6 @@ class YoutubeMusicApi(
         }
     }
 
-    /**
-     * Chapters episode dari /next (v1.0.5): panel macro-markers.
-     * Memakai [nextRaw] yang sama dengan CommentsApi (konteks WEB
-     * hl=en/gl=US + header client WEB — bentuk yang terbukti bekerja
-     * untuk /next). Gagal = failure (pemanggil menampilkan empty state
-     * jujur, bukan tab palsu).
-     */
     fun fetchChapters(videoId: String): Result<List<Chapter>> {
         val body = JSONObject().apply {
             put("context", JSONObject().apply {
@@ -1003,17 +900,9 @@ class YoutubeMusicApi(
         return nextRaw(body).map { ChaptersApi.parseChapters(it) }
     }
 
-    /**
-     * POST /youtubei/v1/next (client WEB) — dipakai komentar v1.10.19.
-     * Body dibangun pemanggil (context + videoId/continuation); header
-     * mencerminkan entri fallback WEB jalur stream (clientNumber "1",
-     * versi 2.20240111.09.00, UA + Origin yang sama). Mengembalikan
-     * JSON mentah — parsing ada di CommentsApi supaya bisa diuji
-     * murni dari fixture. Pola request sama seperti browse().
-     */
     fun nextRaw(body: JSONObject): Result<JSONObject> {
         return try {
-            val client = streamClients[1] // WEB
+            val client = streamClients[1] 
             val req = clientHeaders(client, null)
                 .url("$PLAYER_BASE/next?key=$WEB_API_KEY")
                 .post(body.toString().toRequestBody(JSON))
@@ -1037,23 +926,7 @@ class YoutubeMusicApi(
         }
     }
 
-    // ---- saran pencarian + radio (v1.0.3) ----
-    //
-    // Saran: POST /youtubei/v1/music/get_search_suggestions (WEB_REMIX,
-    // signed-out). Terverifikasi dari VM 25 Nov 2026: HTTP 200, 6 saran
-    // untuk "coldplay" — semuanya query searchEndpoint (tidak ada
-    // saran entitas signed-out; parser tetap mendukung watchEndpoint
-    // bila YTM mengembalikannya). Kosong/gagal = daftar kosong, bukan
-    // error yang ditampilkan (saran adalah pelengkap, bukan hasil).
-    //
-    // Radio: POST /youtubei/v1/next (client WEB) dengan
-    // playlistId "RD"+videoId — radio lagu-lagu seperti seed.
-    // Terverifikasi dari VM 25 Nov 2026: HTTP 200, 25
-    // playlistPanelVideoRenderer (judul + artis + durasi + artwork).
-    // Continuation tidak dipakai — isi ulang memakai seed lagu radio
-    // terakhir (lihat RadioPolicy), supaya radio mengalir terus.
 
-    /** Saran ketikan untuk [input]; gagal = daftar kosong (bukan failure). */
     fun searchSuggestions(input: String): List<SearchSuggestion> {
         if (input.isBlank()) return emptyList()
         return try {
@@ -1084,7 +957,6 @@ class YoutubeMusicApi(
         }
     }
 
-    /** Daftar radio (lagu-lagu seperti [seedVideoId]) dari /next. */
     fun fetchRadio(seedVideoId: String): Result<List<RadioItem>> {
         return try {
             val body = JSONObject().apply {
@@ -1138,17 +1010,28 @@ class YoutubeMusicApi(
         }
     }
 
-    private fun parseSearch(root: JSONObject): List<YtmResult> {
+    private fun parseSearch(
+        root: JSONObject,
+        classifyCollections: Boolean = false,
+        filterKind: String = "songs",
+    ): List<YtmResult> {
         val out = ArrayList<YtmResult>()
         val seen = HashSet<String>()
+        fun add(item: YtmResult?) {
+            if (item == null) return
+            val key = if (item.videoId.isNotBlank()) "v:${item.videoId}"
+            else "${item.kind}:${item.browseId ?: item.title}"
+            if (seen.add(key)) out.add(item)
+        }
         fun walk(node: Any?) {
             when (node) {
                 is JSONObject -> {
                     if (node.has("musicResponsiveListItemRenderer")) {
                         val item = node.getJSONObject("musicResponsiveListItemRenderer")
-                        parseItem(item)?.let {
-                            if (seen.add(it.videoId)) out.add(it)
-                        }
+                        add(parseItem(item, classifyCollections, filterKind))
+                    }
+                    if (classifyCollections && node.has("musicTwoRowItemRenderer")) {
+                        add(parseTwoRowCard(node.getJSONObject("musicTwoRowItemRenderer"), filterKind))
                     }
                     val keys = node.keys()
                     while (keys.hasNext()) walk(node.get(keys.next()))
@@ -1159,11 +1042,156 @@ class YoutubeMusicApi(
             }
         }
         walk(root)
-        return out.take(20)
+        return out
     }
 
-    private fun parseItem(item: JSONObject): YtmResult? {
-        // videoId: dari overlay / navigationEndpoint
+    private fun parseCollectionItem(item: JSONObject, filterKind: String): YtmResult? {
+        val endpoint = item.optJSONObject("navigationEndpoint") ?: return null
+        val browse = endpoint.optJSONObject("browseEndpoint") ?: return null
+        val browseId = browse.optString("browseId", "").takeIf { it.isNotBlank() }
+        val pageType = browse.optJSONObject("browseEndpointContextSupportedConfigs")
+            ?.optJSONObject("browseEndpointContextMusicConfig")
+            ?.optString("pageType", "")
+        val kind = when (pageType) {
+            "MUSIC_PAGE_TYPE_ALBUM" -> "album"
+            "MUSIC_PAGE_TYPE_ARTIST", "MUSIC_PAGE_TYPE_USER_CHANNEL" -> "artist"
+            "MUSIC_PAGE_TYPE_PLAYLIST" -> "playlist"
+            else -> when (filterKind) {
+                "albums" -> "album"
+                "artists" -> "artist"
+                "playlists" -> "playlist"
+                else -> return null
+            }
+        }
+        if (browseId == null) return null
+        val columns = item.optJSONArray("flexColumns") ?: return null
+        if (columns.length() < 1) return null
+        val title = runsText(columns.getJSONObject(0).optJSONObject("musicResponsiveListItemFlexColumnRenderer")
+            ?.optJSONObject("text")) ?: return null
+        var subtitle = ""
+        var playCount = 0L
+        var countKind = ""
+        var year = 0
+        var explicit = false
+        if (columns.length() > 1) {
+            subtitle = runsText(columns.getJSONObject(1).optJSONObject("musicResponsiveListItemFlexColumnRenderer")
+                ?.optJSONObject("text")) ?: ""
+            val parts = subtitle.split(" • ")
+            val count = parseCountFromSubtitle(parts)
+            playCount = count.count
+            countKind = count.kind
+            year = parseYearFromSubtitle(parts)
+            explicit = subtitle.contains("Explicit", ignoreCase = true)
+        }
+        var artistBrowseId: String? = null
+        if (kind == "artist") {
+            artistBrowseId = browseId
+        } else if (columns.length() > 1) {
+            val runs = columns.getJSONObject(1)
+                .optJSONObject("musicResponsiveListItemFlexColumnRenderer")
+                ?.optJSONObject("text")?.optJSONArray("runs")
+            if (runs != null) {
+                for (i in 0 until runs.length()) {
+                    val bid = runs.getJSONObject(i)
+                        .optJSONObject("navigationEndpoint")
+                        ?.optJSONObject("browseEndpoint")
+                        ?.optString("browseId", "")
+                        ?.takeIf { it.isNotBlank() }
+                    if (bid != null && bid.startsWith("UC")) { artistBrowseId = bid; break }
+                }
+            }
+        }
+        return YtmResult(
+            videoId = "",
+            title = title,
+            artist = subtitle,
+            durationMs = 0L,
+            isSong = false,
+            explicit = explicit,
+            imageUrl = collectionImageUrl(item),
+            artistBrowseId = artistBrowseId,
+            playCount = playCount,
+            countKind = countKind,
+            year = year,
+            kind = kind,
+            browseId = browseId,
+        )
+    }
+
+    private fun collectionImageUrl(item: JSONObject): String? {
+        val thumbs = item.optJSONObject("thumbnail")
+            ?.optJSONObject("musicThumbnailRenderer")
+            ?.optJSONObject("thumbnail")
+            ?.optJSONArray("thumbnails")
+            ?: item.optJSONObject("thumbnailRenderer")
+                ?.optJSONObject("musicThumbnailRenderer")
+                ?.optJSONObject("thumbnail")
+                ?.optJSONArray("thumbnails")
+            ?: return null
+        val candidates = ArrayList<ThumbCandidate>()
+        for (i in 0 until thumbs.length()) {
+            val t = thumbs.optJSONObject(i) ?: continue
+            candidates += ThumbCandidate(t.optInt("width", 0), t.optString("url", ""))
+        }
+        return selectArtworkUrl(candidates)
+    }
+
+    private fun parseTwoRowCard(twoRow: JSONObject, filterKind: String): YtmResult? {
+        val title = runsText(twoRow.optJSONObject("title")) ?: return null
+        val subtitle = runsText(twoRow.optJSONObject("subtitle")) ?: ""
+        val endpoint = twoRow.optJSONObject("navigationEndpoint")
+        val browseId = endpoint?.optJSONObject("browseEndpoint")
+            ?.optString("browseId", "")?.takeIf { it.isNotBlank() }
+        val videoId = endpoint?.optJSONObject("watchEndpoint")
+            ?.optString("videoId", "")?.takeIf { it.isNotBlank() }
+        val imageUrl = collectionImageUrl(twoRow)
+        if (browseId != null) {
+            val kind = when {
+                browseId.startsWith("MPRE") -> "album"
+                browseId.startsWith("UC") -> "artist"
+                browseId.startsWith("VL") -> "playlist"
+                else -> when (filterKind) {
+                    "albums" -> "album"
+                    "artists" -> "artist"
+                    "playlists" -> "playlist"
+                    else -> return null
+                }
+            }
+            return YtmResult(
+                videoId = "",
+                title = title,
+                artist = subtitle,
+                durationMs = 0L,
+                isSong = false,
+                explicit = false,
+                imageUrl = imageUrl,
+                artistBrowseId = browseId.takeIf { kind == "artist" },
+                kind = kind,
+                browseId = browseId,
+            )
+        }
+        if (videoId != null) {
+            return YtmResult(
+                videoId = videoId,
+                title = title,
+                artist = subtitle,
+                durationMs = 0L,
+                isSong = false,
+                explicit = false,
+                imageUrl = imageUrl ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
+            )
+        }
+        return null
+    }
+
+    private fun parseItem(
+        item: JSONObject,
+        classifyCollections: Boolean = false,
+        filterKind: String = "songs",
+    ): YtmResult? {
+        if (classifyCollections) {
+            parseCollectionItem(item, filterKind)?.let { return it }
+        }
         val videoId = findVideoId(item) ?: return null
         val columns = item.optJSONArray("flexColumns") ?: return null
         if (columns.length() < 1) return null
@@ -1180,33 +1208,23 @@ class YoutubeMusicApi(
         if (columns.length() > 1) {
             val second = runsText(columns.getJSONObject(1).optJSONObject("musicResponsiveListItemFlexColumnRenderer")
                 ?.optJSONObject("text")) ?: ""
-            // v1.10.19: artis = bagian non-label pertama ("Lagu • X" → X;
-            // "Video" saja → ""), bukan bagian pertama mentah.
             artist = extractArtistFromSubtitle(second)
-            // v1.0.5: episode podcast — "Episode • <tanggal> • <Acara>":
-            // artis ekstraktor akan mengembalikan tanggal ("1 h lalu"),
-            // jadi tangani eksplisit: artis = nama acara (bagian terakhir).
             val epParts = second.split(" • ")
             if (epParts.firstOrNull()?.trim().equals("Episode", ignoreCase = true)) {
                 isPodcastEpisode = true
                 podcastShowTitle = epParts.lastOrNull()?.trim() ?: ""
                 artist = podcastShowTitle
             }
-            // durasi biasanya di kolom terakhir "3:45" (atau "4.32" di locale id)
             val parts = second.split(" • ")
             for (p in parts) {
                 parseDuration(p)?.let { durationMs = it }
             }
             explicit = second.contains("Explicit", ignoreCase = true)
-            // v1.0.3: hitungan + tahun dari bagian subtitle yang sama
-            // (aturan parse di MediaTextParse — "audiens bulanan"
-            // artis tidak pernah jadi hitungan).
             val count = parseCountFromSubtitle(parts)
             playCount = count.count
             countKind = count.kind
             year = parseYearFromSubtitle(parts)
         }
-        // fixedColumns kadang membawa durasi
         val fixed = item.optJSONArray("fixedColumns")
         if (fixed != null && durationMs == 0L) {
             for (i in 0 until fixed.length()) {
@@ -1215,10 +1233,6 @@ class YoutubeMusicApi(
                 parseDuration(t ?: "")?.let { durationMs = it }
             }
         }
-        // cover: thumbnail terbesar dari musicThumbnailRenderer
-        // (v1.0.1: seleksi lebar-terbesar + naikkan parameter ukuran
-        // googleusercontent; dulu elemen terakhir — rapuh bila urutan
-        // array berubah, dan mentok 120px di sebagian besar feed).
         var imageUrl: String? = null
         val thumbs = item.optJSONObject("thumbnail")
             ?.optJSONObject("musicThumbnailRenderer")
@@ -1236,9 +1250,6 @@ class YoutubeMusicApi(
             imageUrl = selectArtworkUrl(candidates)
         }
         if (imageUrl.isNullOrBlank()) imageUrl = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
-        // browseId artis: run pertama di kolom artis yang membawa
-        // browseEndpoint UC… (terverifikasi dari fixture browse/search
-        // 22 Nov 2026). Tanpa ini profil artis memakai fallback search.
         var artistBrowseId: String? = null
         if (columns.length() > 1) {
             val runs = columns.getJSONObject(1)
@@ -1300,7 +1311,6 @@ class YoutubeMusicApi(
 
     private fun parseDuration(s: String): Long? {
         val t = s.trim()
-        // "3:45" atau "4.32" (locale id memakai titik) atau "1:02:03"
         val normalized = if (t.matches(Regex("\\d{1,2}\\.\\d{2}"))) t.replace(".", ":") else t
         if (!normalized.matches(Regex("\\d{1,2}:\\d{2}(:\\d{2})?"))) return null
         val parts = normalized.split(":").mapNotNull { it.toLongOrNull() }

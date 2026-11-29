@@ -1,22 +1,5 @@
 package com.sonara.app.data
 
-/**
- * Parser link YouTube Music MURNI (v1.10.21, operasi string saja —
- * bisa diuji di JVM; tanpa android.net.Uri, mengikuti pola
- * [parseJamDeepLink]). Dipakai MainActivity untuk intent VIEW dari
- * app lain; intent-filter-nya di AndroidManifest (chooser, TANPA
- * autoVerify — filter App Link Jam tidak disentuh).
- *
- * Bentuk yang diterima:
- * - `https://music.youtube.com/watch?v=<ID11>` (param ekstra
- *   seperti `t=`, `si=`, `list=` diabaikan; `v=` pertama dipakai).
- * - `https://youtu.be/<ID11>` (segmen path pertama; query diabaikan).
- * Host dicocokkan case-insensitive; videoId case-sensitive, tepat
- * 11 karakter `[A-Za-z0-9_-]` (format ID YouTube).
- * - Link playlist saja (`list=` tanpa `v=`) → [PlaylistOnly] —
- *   perilaku jujur "belum didukung", tanpa konten karangan.
- * - Selain itu → [Invalid] (buka app biasa + toast, tanpa crash).
- */
 sealed interface YtmLinkResult {
     data class Video(val videoId: String) : YtmLinkResult
     data class PlaylistOnly(val listId: String) : YtmLinkResult
@@ -37,7 +20,6 @@ private fun queryParam(query: String, name: String): String? {
     return null
 }
 
-/** True bila URI tampak seperti link YTM (host + skema cocok). */
 fun isYtmLinkUri(raw: String?): Boolean {
     if (raw.isNullOrBlank()) return false
     val trimmed = raw.trim()
