@@ -51,16 +51,6 @@ import com.sonara.app.ui.theme.BurntOrange
 import com.sonara.app.ui.theme.Motion
 import kotlinx.coroutines.delay
 
-/**
- * GERAKAN + RESPONS SENTUH (token dari prototype ARUS).
- *
- * Semua animasi di v1.5 menghormati pengaturan animasi sistem:
- * kalau skala durasi animator = 0 (aksesibilitas "hapus animasi"),
- * gerakan mengalir/putar/berjenjang dimatikan — konten langsung tampil.
- * Transisi tak berujung (aliran gelombang, denyut, napas) hanya dibuat
- * saat benar-benar dibutuhkan, supaya tidak ada recomposition 60fps
- * saat layar diam.
- */
 @Composable
 fun rememberReducedMotion(): Boolean {
     val context = LocalContext.current
@@ -75,14 +65,6 @@ fun rememberReducedMotion(): Boolean {
     }
 }
 
-/**
- * Penampilan status bar + navigation bar mengikuti latar layar.
- *
- * Layar terang ARUS (kertas) butuh ikon sistem GELAP; layar gelap
- * (detail lagu) butuh ikon TERANG. Dipakai di detail lagu saja —
- * layar lain memakai default terang. Nilai sebelumnya dikembalikan
- * saat layar ditinggalkan, supaya tidak bocor ke layar lain.
- */
 @Composable
 fun SystemBarAppearance(darkBackground: Boolean) {
     val view = LocalView.current
@@ -112,18 +94,10 @@ fun SystemBarAppearance(darkBackground: Boolean) {
     }
 }
 
-/**
- * Masuk berjenjang (staggered): konten naik + memudar, tertunda
- * [index] × token stagger. Kalau reduced-motion, langsung tampil.
- * Key harus menyertakan konteks (mis. segmen aktif) supaya ganti
- * filter memutar ulang animasi masuknya.
- */
 @Composable
 fun StaggerIn(
     index: Int,
     modifier: Modifier = Modifier,
-    /** False = tampil langsung tanpa animasi masuk (v1.10.6: dipakai
-     *  detail lagu setelah intro pertama, supaya pindah tab instan). */
     enabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
@@ -145,11 +119,6 @@ fun StaggerIn(
     }
 }
 
-/**
- * Tombol yang "membal" saat ditekan (respons sentuh): skala mengecil
- * sesaat dengan spring, kembali saat dilepas. Setiap ketukan juga
- * memberi getar halus (v1.6) — dihormati pengaturan getar sistem.
- */
 @Composable
 fun BouncyBox(
     onClick: () -> Unit,
@@ -184,10 +153,6 @@ fun BouncyBox(
     }
 }
 
-/**
- * Ikon navigasi yang "meloncat" saat menjadi aktif — skala membal
- * sekali tiap kali [selected] berubah menjadi true.
- */
 @Composable
 fun JumpIcon(
     selected: Boolean,
@@ -219,17 +184,10 @@ fun JumpIcon(
     Box(Modifier.scale(bounce.value)) { content() }
 }
 
-/**
- * Equalizer mini — 4 batang yang "menari" selama lagu diputar
- * (spec §5.6: 4 batang, 320–620ms).
- * Diam (batang pendek statis) saat pause atau reduced-motion.
- */
 @Composable
 fun MiniEqualizer(
     playing: Boolean,
     modifier: Modifier = Modifier,
-    // v1.10.40: aksen teks (dulu colorScheme.primary/accentFill —
-    // pucat di SENJA/GETAR Light).
     color: Color = BurntOrange,
 ) {
     val reducedMotion = rememberReducedMotion()
@@ -289,11 +247,6 @@ fun MiniEqualizer(
     }
 }
 
-/**
- * Pembungkus cover yang berputar seperti piringan selama [playing].
- * Sudut dipertahankan saat pause (tidak melompat ke 0). Diam total
- * kalau reduced-motion.
- */
 @Composable
 fun SpinningCover(
     playing: Boolean,

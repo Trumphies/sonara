@@ -142,16 +142,8 @@ import com.sonara.app.ui.theme.displayCased
 import com.sonara.app.ui.theme.sourceDot
 import com.sonara.app.ui.theme.themeEasing
 
-/** Margin konten layar terang — diukur dari screenshot (≈19dp). */
 val ContentMargin = 19.dp
 
-/**
- * Bayangan keras Blok (v1.10.27): kotak solid bergeser [offset] di
- * belakang konten — tanpa blur, seperti prototype (poster 5px,
- * tile 4px, chip 3px). Dipasang SEBELUM clip() dalam rantai
- * modifier supaya bayangannya tidak terpotong bentuk. Di tema lain
- * tidak menggambar apa-apa.
- */
 @Composable
 fun Modifier.hardShadowDraw(
     corner: Dp,
@@ -171,11 +163,6 @@ fun Modifier.hardShadowDraw(
     }
 }
 
-/**
- * Glow lembut Senja (v1.10.27): bayangan aksen di sekeliling elemen
- * yang sedang jalan (baris lagu aktif, artwork detail, mini player).
- * Hanya Senja + [active]; tema lain tidak berubah.
- */
 @Composable
 fun Modifier.senjaGlow(
     shape: androidx.compose.ui.graphics.Shape,
@@ -194,18 +181,7 @@ fun Modifier.senjaGlow(
     }
 }
 
-/**
- * Treatment v1.10.37 (RASI / PASAR / SENYAP). Semua helper di bawah
- * no-op di tema lain (flag token mati) — pola yang sama dengan
- * [hardShadowDraw]/[senjaGlow]: bentuk dibaca dari token, bukan dari
- * literal di composable.
- */
 
-/**
- * Latar dot-grid RASI (prototype: radial-gradient 22px): titik-titik
- * kecil warna teks 10% di belakang konten. Dipasang di Box konten
- * root (SonaraApp) — layar tidak melukis latar opak sendiri.
- */
 @Composable
 fun Modifier.dotGridBackground(): Modifier {
     val tokens = CurrentTokens
@@ -225,12 +201,6 @@ fun Modifier.dotGridBackground(): Modifier {
     }
 }
 
-/**
- * Garis konektor konstelasi RASI: satu garis vertikal tipis di tengah
- * kolom cover, digambar di belakang baris. Baris yang menumpuk
- * membentuk garis bersambung antar cover bundar (prototype: garis
- * 1px di belakang feed).
- */
 @Composable
 fun Modifier.constellationLine(): Modifier {
     val tokens = CurrentTokens
@@ -247,7 +217,6 @@ fun Modifier.constellationLine(): Modifier {
     }
 }
 
-/** Border putus-putus PASAR (stub tiket): garis 8dp + celah 6dp. */
 fun Modifier.dashedBorder(width: Dp, color: Color, corner: Dp): Modifier = drawBehind {
     val w = width.toPx()
     val path = Path().apply {
@@ -271,7 +240,6 @@ fun Modifier.dashedBorder(width: Dp, color: Color, corner: Dp): Modifier = drawB
     )
 }
 
-/** Divider putus-putus PASAR (pengganti Box hairline di TrackRow). */
 @Composable
 fun DashedDividerLine() {
     val tokens = CurrentTokens
@@ -295,13 +263,6 @@ fun DashedDividerLine() {
     )
 }
 
-/**
- * Cincin orbit RASI di atas artwork bundar: lingkaran tipis warna
- * aksen tepat di tepi cover + satu titik yang mengorbit 9 detik
- * (linear, seperti prototype). Statis saat reduced-motion. Di mode
- * gelap, lingkaran kedua alpha rendah memberi kesan glow. Overlay —
- * tidak mengubah ukuran cover.
- */
 @Composable
 fun OrbitRingOverlay() {
     val tokens = CurrentTokens
@@ -326,14 +287,6 @@ fun OrbitRingOverlay() {
             .drawBehind {
                 val cx = size.width / 2f
                 val cy = size.height / 2f
-                // v1.10.39: semua elemen orbit HARUS tetap di dalam
-                // batas cover — sebelumnya titik (r 4dp) berpusat
-                // TEPAT di ring sehingga menjorok 3dp ke luar cover
-                // dan tampak seperti titik biru liar di atas artwork
-                // (screenshot HP user, RASI Dark). Kini: pusat titik
-                // digeser ke dalam sebesar jari-jarinya (tepi luar =
-                // ring), dan stroke glow digeser ke dalam 2dp supaya
-                // tepi luarnya = ring, bukan 1dp di luar cover.
                 val ringRadius = minOf(size.width, size.height) / 2f - 1.dp.toPx()
                 val dotRadius = 4.dp.toPx()
                 if (isDark) {
@@ -363,11 +316,6 @@ fun OrbitRingOverlay() {
     )
 }
 
-/**
- * Label mono kapital — teks kecil ber-letter-spacing lebar seperti
- * caption "SEMUA LAGU DARI DUA SUMBER" / "8 LAGU" di screenshot.
- * Font + spacing mengikuti tema (GETAR = JetBrains Mono).
- */
 @Composable
 fun MonoLabel(
     text: String,
@@ -391,11 +339,6 @@ fun MonoLabel(
 
 
 
-/**
- * Cover art: gambar asli kalau ada. Kalau tidak ada, placeholder
- * persis screenshot: gold #E8BA0F + lingkaran vinyl hitam terpotong
- * tepi kanan atas + judul putih di kiri bawah.
- */
 @Composable
 fun CoverArt(
     track: Track,
@@ -414,7 +357,6 @@ fun CoverArt(
         contentAlignment = Alignment.Center,
     ) {
         if (url.isNullOrBlank()) {
-            // Vinyl hitam terpotong tepi kanan atas.
             Box(
                 Modifier
                     .align(Alignment.TopEnd)
@@ -423,7 +365,6 @@ fun CoverArt(
                     .clip(CircleShape)
                     .background(InkFixed),
             )
-            // Judul putih di kiri bawah.
             Text(
                 text = track.title,
                 fontSize = (size.value * 0.22f).coerceIn(9f, 22f).sp,
@@ -449,7 +390,6 @@ fun CoverArt(
     }
 }
 
-/** Tile huruf untuk playlist (tanpa gambar). */
 @Composable
 fun PlaylistCover(
     name: String,
@@ -472,13 +412,6 @@ fun PlaylistCover(
     }
 }
 
-/**
- * Baris track persis screenshot — cover 54dp radius 14dp, judul
- * Bold 17sp, "Artis · Album" redup (maks 2 baris), kanan: titik
- * sumber + durasi. Divider hairline antar baris.
- * Lagu yang sedang diputar: equalizer mini di samping judul
- * (perilaku v1.5/v1.6 dipertahankan).
- */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TrackRow(
@@ -488,7 +421,6 @@ fun TrackRow(
     onLongClick: (() -> Unit)? = null,
     isCurrent: Boolean = false,
     isPlaying: Boolean = false,
-    /** v1.10.21: baris terpilih di mode multi-select (tint + centang). */
     selected: Boolean = false,
     animateIn: Boolean = false,
     index: Int = 0,
@@ -496,37 +428,16 @@ fun TrackRow(
     sources: Set<Source> = setOf(track.source),
     showDivider: Boolean = true,
     modifier: Modifier = Modifier,
-    /**
-     * Durasi per videoId (v1.10.31): jalur feed tidak membawa durasi,
-     * jadi baris yang tampil meminta durasinya dan menampilkan hasil
-     * cache saat tiba. Null = perilaku lama (durasi bawaan track saja).
-     */
     durations: TrackDurations? = null,
-    /**
-     * Nomor chart SENYAP (v1.10.37): posisi 1-based di daftar induk.
-     * Null = pemanggil tidak menghitung posisi → numeral tidak tampil.
-     * Hanya dirender bila token chartNumerals aktif.
-     */
     chartNumber: Int? = null,
-    /**
-     * Hitungan putar di bawah subjudul (v1.0.3): hanya pemanggil
-     * Search yang mengaktifkannya, dan hanya bila respons YTM
-     * benar-benar membawa hitungan (playCount > 0) — tanpa angka
-     * karangan.
-     */
     showPlayCount: Boolean = false,
 ) {
     val tokens = CurrentTokens
-    // Durasi tampil: bawaan track bila ada, else cache lookupVideo.
-    // collectAsState = baris ikut terkomposisi ulang saat durasinya tiba.
-    // Tanpa durations, alirannya peta kosong statis (perilaku lama).
     val durationCache by (durations?.cache
         ?: remember { kotlinx.coroutines.flow.MutableStateFlow(emptyMap<String, Long>()) })
         .collectAsState()
     val shownDurationMs = track.durationMs.takeIf { it > 0 }
         ?: (durationCache[track.youtubeVideoId] ?: 0L)
-    // Hanya baris yang masuk komposisi yang meminta (visible-rows-only);
-    // dedupe + debounce + cooldown hidup di TrackDurations.
     LaunchedEffect(track.youtubeVideoId, durations) {
         if (durations != null && track.durationMs <= 0) {
             durations.request(track.youtubeVideoId)
@@ -564,25 +475,18 @@ fun TrackRow(
                         Modifier
                             .size(24.dp)
                             .clip(CircleShape)
-                            // v1.10.40: peran ISI eksplisit (dulu
-                            // colorScheme.primary — nilai sama, peran
-                            // kini eksplisit agar tak tertukar lagi).
                             .background(AccentFill),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Check,
                             contentDescription = "Selected",
-                            // v1.10.40: OnAccent (dulu Color.White —
-                            // 1,69:1 di SENJA Light).
                             tint = OnAccent,
                             modifier = Modifier.size(16.dp),
                         )
                     }
                     Spacer(Modifier.width(Spacing.sm))
                 }
-                // Numeral chart SENYAP: 01/02/… Fraunces Light di samping
-                // cover (prototype). Hanya bila pemanggil memberi nomor.
                 if (tokens.chartNumerals && chartNumber != null) {
                     Text(
                         text = chartNumber.toString().padStart(2, '0'),
@@ -591,8 +495,6 @@ fun TrackRow(
                         fontSize = 30.sp,
                         color = tokens.text,
                         maxLines = 1,
-                        // v1.10.39: lebar minimum, bukan tetap — numeral
-                        // 3 digit (100+) terpotong pada width(44.dp).
                         modifier = Modifier.widthIn(min = 44.dp),
                     )
                     Spacer(Modifier.width(Spacing.md))
@@ -617,8 +519,6 @@ fun TrackRow(
                     }
                     Spacer(Modifier.height(2.dp))
                     val subtitle = run {
-                        // v1.10.19: artis label tipe / kosong (data lama)
-                        // tidak tampil; album saja bila ada, else kosong.
                         val artistText = displayArtist(track.artist)
                         when {
                             track.album.isNotBlank() && artistText.isNotBlank() ->
@@ -634,8 +534,6 @@ fun TrackRow(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    // v1.0.3: baris hitungan di bawah subjudul —
-                    // hanya di Search, hanya bila hitungannya nyata.
                     if (showPlayCount && track.playCount > 0) {
                         Text(
                             text = formatPlayCount(track.playCount, track.countKind),
@@ -698,19 +596,12 @@ fun TrackRow(
     }
 }
 
-/**
- * Kolom cari persis screenshot Cari — pill PUTIH tinggi 56dp,
- * border gelap 2dp, ikon kaca pembesar, placeholder
- * "Ketik judul atau artis...". Border tetap gelap saat fokus
- * (bukan oranye — screenshot tidak menunjukkan state fokus oranye).
- */
 @Composable
 fun ArusSearchField(
     value: String,
     onValueChange: (String) -> Unit,
     onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
-    /** Dipanggil saat tombol Search keyboard ditekan (v1.10.16: catat riwayat cari). */
     onSearchSubmit: (() -> Unit)? = null,
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -781,10 +672,6 @@ fun ArusSearchField(
     }
 }
 
-/**
- * Chip filter kecil — outline hangat; aktif = isi aksen + teks OnAccent.
- * Bentuk mengikuti tema (Blok = kotak 8dp + bayangan keras 3dp).
- */
 @Composable
 fun FilterChipYtm(
     label: String,
@@ -800,7 +687,6 @@ fun FilterChipYtm(
             .hardShadowDraw(Corners.chip, tokens.hardShadowChip)
             .clip(chipShape)
             .then(
-                // v1.10.40: peran ISI eksplisit (dulu colorScheme.primary).
                 if (selected) Modifier.background(AccentFill)
                 else Modifier.border(
                     tokens.cardBorderWidth,
@@ -821,26 +707,6 @@ fun FilterChipYtm(
     }
 }
 
-/**
- * Tombol Back ARUS (v1.10.1) — dipakai di kiri atas SEMUA layar:
- * Beranda, Cari, Koleksi, Pengaturan, detail lagu (penuh + header
- * mini), antrean, laporan crash, dan sheet menu (di sana = tutup
- * sheet). Area sentuh 48dp, label aksesibilitas "Kembali", panah
- * 24dp. Varian terang = lingkaran putih ber-outline; varian gelap
- * (detail/sheet) = lingkaran putih tembus pandang di atas
- * background gelap.
- *
- * v1.10.34 (AKAR MASALAH — laporan HP 20:58 WIB, Settings ARUS
- * Dark): panah varian terang memakai InkBlack (token TEKS yang
- * membalik antar mode) di atas lingkaran putih PATEN — di 4 varian
- * yang teksnya terang (ARUS Dark 1.05:1, SENJA Light 1.14:1, BLOK
- * Dark 1.12:1, GETAR Light 1.15:1) panahnya praktis tak kelihatan.
- * Kelas cacat yang sama dengan label nav 10.32. Perbaikan: panah
- * memakai InkFixed (hitam pekat TETAP, 17.70:1 di atas putih di
- * semua varian) — lingkaran tidak berubah, ukuran/bentuk tidak
- * berubah. Varian gelap tidak berubah (putih di atas tembus pandang
- * gelap: 9.60–13.32:1).
- */
 @Composable
 fun ArusBackButton(
     onClick: () -> Unit,
@@ -865,30 +731,16 @@ fun ArusBackButton(
         Icon(
             imageVector = Icons.Filled.ArrowBack,
             contentDescription = "Back",
-            // v1.10.34: InkFixed, bukan InkBlack — lihat KDoc di atas.
             tint = if (dark) Color.White else InkFixed,
             modifier = Modifier.size(24.dp),
         )
     }
 }
 
-/**
- * Warna peran TEKS aksen untuk TextButton + field teks (v1.10.40).
- * TextButton bawaan Material3 memakai `primary` (= accentFill, peran
- * ISI) sebagai warna teks — 1,41:1 di SENJA Light, 1,77:1 di GETAR
- * Light. Peran teks yang benar adalah [BurntOrange] (aksen): >= 3,0
- * di semua varian (bar aksen/interaktif 10.32).
- */
 @Composable
 fun sonaraTextButtonColors() =
     ButtonDefaults.textButtonColors(contentColor = BurntOrange)
 
-/**
- * Warna field teks (v1.10.40): border/label fokus memakai aksen teks
- * [BurntOrange] (bukan `primary`/accentFill — alasan sama dengan
- * [sonaraTextButtonColors]); sisanya default skema (onSurfaceVariant
- * / outline) supaya perilaku unfocused tidak berubah.
- */
 @Composable
 fun sonaraTextFieldColors() =
     OutlinedTextFieldDefaults.colors(
@@ -899,7 +751,6 @@ fun sonaraTextFieldColors() =
         cursorColor = BurntOrange,
     )
 
-/** Tombol utama — tinggi 56dp, bentuk tema, isi aksen + teks OnAccent. */
 @Composable
 fun PrimaryButton(
     text: String,
@@ -914,8 +765,6 @@ fun PrimaryButton(
         shape = RoundedCornerShape(Corners.button),
         colors = ButtonDefaults.buttonColors(
             containerColor = AccentFill,
-            // v1.10.40: OnAccent (dulu Color.White hardcoded — 1,69:1
-            // di SENJA Light; OnAccent >= 4,99 di semua varian).
             contentColor = OnAccent,
         ),
     ) {
@@ -923,7 +772,6 @@ fun PrimaryButton(
     }
 }
 
-/** Tombol sekunder — tinggi 48dp, bentuk tema, permukaan hangat + outline. */
 @Composable
 fun SecondaryButton(
     text: String,
@@ -932,9 +780,6 @@ fun SecondaryButton(
 ) {
     Button(
         onClick = onClick,
-        // v1.10.2: heightIn (bukan height tetap) — label dua baris
-        // ("Sinkronkan sekarang" di setengah lebar HP kecil) tumbuh
-        // dan tampil utuh, bukan terpotong. Satu baris tetap 48dp.
         modifier = modifier.heightIn(min = 48.dp),
         shape = RoundedCornerShape(Corners.button),
         colors = ButtonDefaults.buttonColors(
@@ -951,11 +796,6 @@ fun SecondaryButton(
     }
 }
 
-/**
- * Header seksi persis screenshot — judul Black kiri + label mono
- * kanan ("8 LAGU" / "TAP BUAT MUTER"). Ukuran + casing + spacing
- * mengikuti tema (Blok 32sp kapital, Senja 26sp rapat, GETAR 22sp).
- */
 @Composable
 fun SectionHeader(
     title: String,
@@ -985,15 +825,10 @@ fun SectionHeader(
     }
 }
 
-/**
- * Judul seksi — 24sp bold; dipakai layar Pengaturan. Font + casing
- * mengikuti tema; jarak atas mengikuti densitas tema.
- */
 @Composable
 fun SectionTitle(
     text: String,
     modifier: Modifier = Modifier,
-    /** Ikon seksi opsional (v1.10.6, redesign Settings). Null = teks saja seperti semula. */
     icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
 ) {
     val tokens = CurrentTokens
@@ -1041,7 +876,6 @@ fun SectionTitle(
     }
 }
 
-/** Empty state jujur — ikon netral 64dp, judul, penjelasan, aksi opsional. */
 @Composable
 fun EmptyState(
     title: String,
@@ -1084,10 +918,6 @@ fun EmptyState(
     }
 }
 
-/**
- * Skeleton loading — bentuk kasar layar yang akan muncul (poster +
- * baris lagu), dengan denyut lembut.
- */
 @Composable
 private fun skeletonAlpha(): Float {
     val transition = rememberInfiniteTransition(label = "skeleton")
@@ -1144,7 +974,6 @@ fun SkeletonTrackRow(alpha: Float, modifier: Modifier = Modifier) {
     }
 }
 
-/** Daftar skeleton — baris-baris lagu berdenyut. */
 @Composable
 fun SkeletonRows(count: Int = 6, modifier: Modifier = Modifier) {
     val alpha = skeletonAlpha()
@@ -1153,7 +982,6 @@ fun SkeletonRows(count: Int = 6, modifier: Modifier = Modifier) {
     }
 }
 
-/** Skeleton Beranda — poster + baris lagu, bentuknya sama dengan isi asli. */
 @Composable
 fun SkeletonHome(modifier: Modifier = Modifier) {
     val alpha = skeletonAlpha()
@@ -1170,13 +998,6 @@ fun SkeletonHome(modifier: Modifier = Modifier) {
     }
 }
 
-/**
- * Ikon play/pause yang BERMORF (v1.10.24): ikon lama memudar +
- * mengecil, ikon baru membesar + memudar masuk — 150ms
- * FastOutSlowIn. Dipakai tombol play besar detail + tombol play
- * mini-header. Reduced-motion: ganti ikon instan (transisi state,
- * bukan gerak dekoratif — tapi tanpa morph).
- */
 @Composable
 fun MorphPlayPauseIcon(
     isPlaying: Boolean,
@@ -1223,12 +1044,6 @@ fun MorphPlayPauseIcon(
     }
 }
 
-/**
- * Tombol play bundar PUTIH (detail lagu) — 72dp, ikon gelap 36dp.
- * "Membal" saat ditekan (respons sentuh). Ikon bermorf 150ms
- * (v1.10.24) — tanpa key() di call site supaya morph beranimasi,
- * bukan restart komposisi.
- */
 @Composable
 fun BigPlayButton(
     isPlaying: Boolean,
@@ -1250,15 +1065,6 @@ fun BigPlayButton(
     }
 }
 
-/**
- * Kartu Poster editorial persis screenshot Beranda — gold #E8BA0F
- * (atau artwork ASLI lagu bila ada), radius 28dp, tinggi 204dp:
- * pill gelap "▮▮▮ PILIHAN HARI INI" kiri atas, lingkaran vinyl
- * hitam kanan atas terpotong tepi (hanya bila tanpa artwork),
- * judul PUTIH Black sangat besar, "Artis — Album" putih 70%,
- * Garis Arus hijau+krem kiri bawah, tombol play PUTIH 64dp
- * kanan bawah. Ketuk kartu = putar lagu.
- */
 @Composable
 fun PosterCard(
     track: Track,
@@ -1274,7 +1080,6 @@ fun PosterCard(
             .fillMaxWidth()
             .height(Sizes.posterHeight),
     ) {
-        // Blok: bayangan keras di belakang kartu (prototype: 5px).
         if (tokens.hardShadow) {
             Box(
                 Modifier
@@ -1291,7 +1096,6 @@ fun PosterCard(
             .clip(posterShape)
             .then(
                 when {
-                    // PASAR: border putus-putus stub tiket.
                     tokens.dashedBorders -> Modifier.dashedBorder(2.dp, tokens.text, Corners.poster)
                     tokens.hardShadow -> Modifier.border(2.dp, tokens.text, posterShape)
                     else -> Modifier
@@ -1309,7 +1113,6 @@ fun PosterCard(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.matchParentSize(),
                 )
-                // Scrim bawah supaya judul putih terbaca di atas artwork.
                 Box(
                     Modifier
                         .matchParentSize()
@@ -1324,14 +1127,11 @@ fun PosterCard(
                         ),
                 )
             } else {
-                // SENYAP: tanpa isi kartu — latar transparan (layar yang
-                // terlihat), tanpa vinyl; judul memakai warna teks tema.
                 Box(
                     Modifier
                         .fillMaxSize()
                         .background(if (tokens.flatNoCards) Color.Transparent else PosterFallback),
                 )
-                // GETAR: field generatif seeded lagu di atas latar poster.
                 if (tokens.flowField) {
                     GetarField(
                         trackId = track.id,
@@ -1340,8 +1140,6 @@ fun PosterCard(
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
-                // Lingkaran vinyl hitam besar, terpotong tepi kartu.
-                // SENYAP tidak memakai hiasan ini (tanpa kartu).
                 if (!tokens.flatNoCards) {
                     Box(
                         Modifier
@@ -1353,10 +1151,6 @@ fun PosterCard(
                     )
                 }
             }
-            // Label "TODAY'S PICK": pill bawaan; PASAR = stiker kuning
-            // miring; SENYAP = teks polos bergaris bawah, tanpa pill.
-            // Di atas artwork tanpa scrim, teks SENYAP tetap putih;
-            // tanpa artwork (latar transparan) memakai warna teks tema.
             val pickLabelColor = if (tokens.flatNoCards && !hasArtwork) tokens.text else Color.White
             if (tokens.stampBadge) {
                 Box(
@@ -1378,8 +1172,6 @@ fun PosterCard(
                         maxLines = 1,
                     )
                 }
-                // Stempel bundar "PICK" (hanya di atas artwork — tanpa
-                // artwork, lingkaran vinyl menempati sudut itu).
                 if (hasArtwork) {
                     Box(
                         Modifier
@@ -1444,29 +1236,22 @@ fun PosterCard(
                     )
                 }
             }
-            // Judul + artis + Garis Arus kiri bawah.
             Column(
                 Modifier
                     .align(Alignment.BottomStart)
                     .padding(start = 20.dp, end = 96.dp, bottom = 16.dp),
             ) {
                 Text(
-                    // v1.10.39: judul lagu TIDAK pernah di-caps
-                    // (aturan displayCased) — sama seperti judul
-                    // detail; hanya judul display/seksi yang boleh.
                     text = track.title,
                     fontSize = tokens.posterTitleSize,
                     fontFamily = tokens.displayFont,
                     letterSpacing = tokens.displayLetterSpacing,
                     fontWeight = FontWeight.Black,
-                    // SENYAP tanpa artwork: judul warna teks tema di atas
-                    // latar transparan; selebihnya putih (scrim/fallback).
                     color = if (tokens.flatNoCards && !hasArtwork) tokens.text else Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 val subtitle = run {
-                    // v1.10.19: sama seperti TrackRow (label tipe → kosong).
                     val artistText = displayArtist(track.artist)
                     when {
                         track.album.isNotBlank() && artistText.isNotBlank() ->
@@ -1478,8 +1263,6 @@ fun PosterCard(
                 Text(
                     text = subtitle,
                     fontSize = 16.sp,
-                    // SENYAP tanpa artwork: subjudul redup tema di atas
-                    // latar transparan; selebihnya putih 70%.
                     color = if (tokens.flatNoCards && !hasArtwork) InkMuted else Color.White.copy(alpha = 0.7f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1490,8 +1273,6 @@ fun PosterCard(
                     modifier = Modifier.width(200.dp),
                 )
             }
-            // Tombol play bulat kanan bawah. SENYAP: lingkaran tinta +
-            // ikon warna latar (tanpa kartu putih); selebihnya putih/hitam.
             Box(
                 Modifier
                     .align(Alignment.BottomEnd)
@@ -1510,8 +1291,6 @@ fun PosterCard(
             }
         }
     }
-        // PASAR: notch stub tiket — dua lingkaran warna latar layar di
-        // tengah tepi kiri/kanan kartu, melubangi tepi border putus-putus.
         if (tokens.ticketNotches) {
             Box(
                 Modifier
@@ -1533,26 +1312,6 @@ fun PosterCard(
     }
 }
 
-/**
- * Pembungkus swipe-hapus (v1.10.16): geser baris ke kiri
- * (end-to-start) sampai ambang → baris meluncur keluar, lalu
- * [onDismissed] dipanggil (pemanggil menghapus item dari daftar;
- * baris keluar dari komposisi bersama state dismiss-nya, sehingga
- * Undo menyisipkan baris segar). Latar merah + ikon hapus HANYA
- * tampil SELAMA swipe berlangsung (v1.10.19, bug P0: background
- * yang selalu ter-composed membuat baris Up Next/Queue berlatar
- * merah penuh + ikon menimpa durasi meski tidak digeser, karena
- * konten baris berlatar transparan). Gate memakai
- * `dismissState.dismissDirection`: Settled ⟺ offset == 0f (di dalam
- * state — terverifikasi dari bytecode Material3 proyek ini), jadi
- * saat diam background kosong total; saat digeser/dianimasikan
- * keluar, arahnya EndToStart dan latar merah terungkap. Geser kanan
- * dinonaktifkan. Dipakai antrean penuh + UP NEXT detail;
- * berdampingan dengan drag-to-reorder vertikal (long-press) tanpa
- * berebut gesture: swipe cepat horizontal ditangani kotak ini,
- * seret vertikal setelah long-press ditangani pengenal di dalam
- * konten.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SwipeToDismissDelete(
@@ -1561,9 +1320,6 @@ fun SwipeToDismissDelete(
     content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
 ) {
     val dismissState = rememberSwipeToDismissBoxState()
-    // Hapus SETELAH animasi settle selesai (currentValue berubah),
-    // bukan di confirmValueChange — supaya baris terlihat meluncur
-    // keluar dulu, bukan hilang seketika.
     LaunchedEffect(dismissState.currentValue) {
         if (dismissState.currentValue == SwipeToDismissBoxValue.EndToStart) {
             onDismissed()
@@ -1572,9 +1328,6 @@ fun SwipeToDismissDelete(
     SwipeToDismissBox(
         state = dismissState,
         backgroundContent = {
-            // v1.10.19 P0: latar HANYA saat swipe berlangsung.
-            // dismissDirection == Settled ⟺ offset == 0 (diam) —
-            // saat diam tidak ada yang digambar, baris normal bersih.
             if (dismissState.dismissDirection != SwipeToDismissBoxValue.Settled) {
                 Box(
                     Modifier
@@ -1598,13 +1351,6 @@ fun SwipeToDismissDelete(
     )
 }
 
-/**
- * Gagang seret (drag handle) — 2 kolom × 3 titik, digambar langsung
- * (tanpa artefak ikon extended). Dipakai baris Up Next (normal + Jam)
- * supaya drag-to-reorder bisa DITEMUKAN, bukan cuma long-press buta
- * (v1.10.36). Pemanggil menaruhnya lewat [handleModifier] dari
- * [ReorderableColumn] / baris Up Next normal.
- */
 @Composable
 fun DragHandleDots(
     tint: Color,
@@ -1627,21 +1373,6 @@ fun DragHandleDots(
     }
 }
 
-/**
- * Kolom baris yang bisa disusun ulang lewat GAGANG SERET (v1.10.36).
- * Dipakai daftar Up Next sesi Jam (kartu Jam + tab detail): baris
- * tetap bisa diketuk (main dari Up Next, 10.34) dan long-press
- * seleksi tetap hidup — drag HANYA dimulai dari gagang, lewat
- * [handleModifier] yang diteruskan ke [rowContent]. Tanpa Undo
- * (seret balik = undo). Baris dikunci [keyOf] (pelajaran 10.20:
- * state baris tidak boleh diwarisi baris lain saat urutan berubah).
- * Asumsi yang sama dengan ReorderableUpcoming: tinggi baris seragam
- * (target drop dihitung dari tinggi baris pertama).
- *
- * [onMove] menerima indeks (dari, ke) ke dalam [items] saat ini.
- * Selama [dragEnabled] false (mis. mode seleksi), pemanggil tidak
- * menampilkan gagang dan drag tidak aktif.
- */
 @Composable
 fun <T> ReorderableColumn(
     items: List<T>,
@@ -1752,7 +1483,6 @@ fun <T> ReorderableColumn(
                 }
             }
         }
-        // Garis indikator posisi drop (pola ReorderableUpcoming).
         val target = dropTarget
         if (draggingKey != null && target != null && rowHeightPx > 0f) {
             Box(

@@ -28,14 +28,6 @@ import com.sonara.app.ui.theme.InkBlack
 import com.sonara.app.ui.theme.OnAccent
 import com.sonara.app.ui.theme.SegmentBg
 
-/**
- * Dialog pilihan kecepatan putar (v1.0.5) — dipakai layar detail,
- * TrackSheet, dan Settings (kecepatan default). Pilihan dari
- * [PlaybackSpeedPolicy.SPEED_CHOICES]; nilai terpilih ditandai. Penjelasan di bawah
- * menyatakan aturan yang berlaku: pilihan disimpan sebagai default
- * untuk lagu baru (dan per episode untuk konten panjang), dan
- * selama sesi Jam drift Jam yang mengendalikan kecepatan.
- */
 @Composable
 fun SpeedDialog(
     currentRate: Float,
@@ -78,8 +70,6 @@ fun SpeedDialog(
                                 Spacer(Modifier.width(8.dp))
                             }
                         }
-                        // Baris terakhir yang kurang dari 4: isi sisa
-                        // dengan spacer supaya lebar chip konsisten.
                         repeat(4 - row.size) {
                             Spacer(Modifier.width(8.dp))
                             Spacer(Modifier.weight(1f))

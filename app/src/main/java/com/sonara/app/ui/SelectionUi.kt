@@ -26,16 +26,6 @@ import com.sonara.app.data.bulkQueueAllowed
 import com.sonara.app.ui.theme.InkBlack
 import com.sonara.app.ui.theme.StageBg
 
-/**
- * Status seleksi multi-lagu per daftar (v1.10.21). Satu instance
- * per daftar — seleksi tidak pernah bocor antar-daftar; instance
- * diingat (remember) di scope daftarnya dan dibuang saat daftar
- * ditinggalkan. Logika himpunannya murni ([Selection]).
- *
- * [modeActive] terpisah dari isi himpunan: mode bisa aktif dengan
- * 0 terpilih (masuk lewat tombol "Select"); keluar mode lewat
- * Back/× atau saat daftar berubah (pemilik me-reset).
- */
 class SelectionState {
     var selection by mutableStateOf(Selection())
         private set
@@ -44,13 +34,11 @@ class SelectionState {
 
     val count: Int get() = selection.count
 
-    /** Masuk mode + pilih baris ini (long-press). */
     fun enter(key: String) {
         selection = Selection(setOf(key))
         modeActive = true
     }
 
-    /** Masuk mode tanpa pilihan awal (tombol "Select"). */
     fun enterMode() {
         modeActive = true
     }
@@ -70,11 +58,6 @@ class SelectionState {
 @Composable
 fun rememberSelectionState(): SelectionState = remember { SelectionState() }
 
-/**
- * Bar aksi mode seleksi: hitungan + "Add to queue" (DISEMBUNYIKAN
- * selama sesi Jam) + "Save to playlist" + × keluar. Bar gelap di
- * semua layar (konteks mode yang jelas, tanpa redesign tema).
- */
 @Composable
 fun SelectionActionBar(
     count: Int,

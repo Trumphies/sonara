@@ -18,22 +18,6 @@ import com.sonara.app.data.getarSeedPhase
 import kotlin.math.PI
 import kotlin.math.sin
 
-/**
- * Field generatif GETAR (v1.10.26) — port ringan dari prototype
- * GETAR: garis-garis aliran dari seed per lagu, mengalir saat lagu
- * jalan, diam saat jeda, statis saat reduced-motion.
- *
- * - Seed deterministik dari id lagu (hashCode): lagu yang sama
- *   selalu punya field yang sama; lagu lain field-nya berbeda.
- * - Animasi HANYA saat [playing] dan bukan reduced-motion: fase
- *   digerakkan Animatable dalam loop; saat jeda animasi berhenti
- *   di fase terakhir (settle, tanpa snap) dan tidak ada
- *   recomposition 60fps.
- * - Garis digambar di Canvas dengan alpha rendah — dekorasi latar,
- *   tidak memengaruhi kontras teks di atasnya.
- * - Warna garis = seed fill di dasar gelap, seed deep di dasar
- *   terang (keduanya dari pasangan seed yang terverifikasi kontras).
- */
 @Composable
 fun GetarField(
     trackId: String,
@@ -47,7 +31,6 @@ fun GetarField(
     val seedPhase = remember(trackId) { getarSeedPhase(trackId) }
     val lineColor = if (darkGround) Color(seed.fill) else Color(seed.deep)
 
-    // Fase mengalir hanya saat bermain; diam = nilai terakhir.
     val phase = remember { Animatable(seedPhase) }
     LaunchedEffect(playing, reducedMotion, trackId) {
         if (!playing || reducedMotion) return@LaunchedEffect
@@ -66,7 +49,6 @@ fun GetarField(
         val lines = 12
         val phaseNow = if (reducedMotion) seedPhase else phase.value
         for (i in 0 until lines) {
-            // Jitter deterministik per garis (LCG dari seed + indeks).
             var rnd = (trackId.hashCode() and 0x7fffffff) + i * 97 + 13
             fun next(): Float {
                 rnd = (rnd * 1103515245 + 12345) and 0x7fffffff
@@ -100,7 +82,6 @@ fun GetarField(
                 style = Stroke(width = 1.5f * density, cap = StrokeCap.Round),
             )
         }
-        // Titik seed — satu dot kecil di kiri atas, penanda seed.
         drawCircle(
             color = lineColor.copy(alpha = lineAlpha * 1.6f),
             radius = 3f * density,

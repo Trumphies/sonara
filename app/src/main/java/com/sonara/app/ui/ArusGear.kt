@@ -9,18 +9,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 
-/**
- * Ikon GIR KUSTOM SONARA (v1.10.6) — digambar dari nol untuk app
- * ini, BUKAN ikon template/library (bukan Icons.Default.Settings).
- *
- * Konstruksi: 8 gigi membulat (garis luar polar: akar r=7, ujung
- * r=10, viewport 24) + lubang tengah, semuanya STROKE dengan ujung
- * dan sambungan membulat — bobot garis selaras ikon header lainnya,
- * tetap terbaca sebagai gir pada ukuran kecil. Titik-titik path
- * di bawah dihasilkan dari konstruksi polar tersebut (bukan salinan
- * ikon aplikasi lain). Warna mengikuti `tint` pemanggil (Icon
- * memakai warna dari konteks header: InkBlack di Beranda).
- */
 val ArusGearIcon: ImageVector
     get() = ImageVector.Builder(
         name = "ArusGear",

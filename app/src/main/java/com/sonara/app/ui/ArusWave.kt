@@ -53,22 +53,6 @@ import kotlin.math.PI
 import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-/**
- * GARIS ARUS — tanda khas SONARA v1.5.
- *
- * Gelombang anyaman dua warna (hijau + merah) yang dipakai sebagai progress bar, hiasan poster, dan penanda lagu
- * yang sedang diputar. Gelombangnya MENGALIR selama lagu jalan dan
- * diam saat pause (token GERAKAN). Bisa diketuk DAN diseret untuk seek.
- *
- * Performa: transisi fase & denyut knob HANYA berjalan saat lagu jalan
- * dan reduced-motion mati — saat pause tidak ada recomposition 60fps
- * yang sia-sia (transisi tidak dibuat sama sekali).
- *
- * @param progress 0f..1f posisi putar.
- * @param playing aliran gelombang hidup hanya saat true.
- * @param onSeek dipanggil dengan fraksi 0f..1f saat diketuk/diseret.
- * @param showKnob tampilkan knob putih di ujung progress.
- */
 @Composable
 fun ArusWaveProgress(
     progress: Float,
@@ -79,42 +63,15 @@ fun ArusWaveProgress(
     amplitude: Dp = 5.dp,
     strokeWidth: Dp = 3.dp,
     height: Dp = 28.dp,
-    // Warna gelombang — default merah + hijau muda (fallback tanpa
-    // artwork v1.10.6); detail lagu dan strip kini mengoper palet
-    // artwork lewat rememberWavePalette (v1.10.6).
     waveColorA: Color = WaveLightGreen,
     waveColorB: Color = WaveRed,
     trackAlpha: Float = 0.28f,
-    /**
-     * v1.10.24 (detail saja): amplitudo merespons main/jeda —
-     * mengembang saat jalan, mendatar saat jeda (DetailMotionSpec).
-     * Default false: strip mini player + pemanggil lain tidak berubah.
-     */
     responsiveAmplitude: Boolean = false,
-    /**
-     * Penanda segmen SponsorBlock (v1.0.3): posisi FRAKSI 0f..1f —
-     * digambar sebagai tick kecil melintasi gelombang, SETELAH
-     * clipRect isian (tidak pernah menggeser batas progress).
-     * Kosong = tidak ada penanda; pemanggil lain tidak berubah.
-     */
     markers: List<Float> = emptyList(),
     modifier: Modifier = Modifier,
 ) {
     val reducedMotion = rememberReducedMotion()
     val flowing = playing && !reducedMotion
-    // v1.10.7 (animasi mengalir — permintaan user): fase gelombang
-    // BERGERAK lembut selama lagu BERMAIN dan MEMBEKU saat pause.
-    // Fase digerakkan loop frame-time yang hanya berjalan saat
-    // `flowing` true — saat pause loop dibatalkan dan nilai fase
-    // TERAHAN, jadi pola tidak melompat saat lanjut main. Siklus
-    // penuh 2π = 2× waveFlowMs (selaras dekorasi gelombang).
-    // Sinkronisasi TIDAK dikorbankan: batas bagian terisi SELALU
-    // clipRect di width * progress — fase hanya menggeser pola
-    // sinus di dalam clip, tidak pernah menggeser batas x-nya;
-    // knob tetap di x = width * frac dan mengikuti fase di sumbu y.
-    // (v1.10.6 mengunci fase 0 karena ripple menggeser pola; user
-    // 22 Nov 14:16 meminta animasi kembali dengan syarat batas
-    // progress tetap eksak — clipRect menjaminnya.)
     var phase by remember { mutableStateOf(0f) }
     LaunchedEffect(flowing) {
         if (!flowing) return@LaunchedEffect
@@ -128,7 +85,6 @@ fun ArusWaveProgress(
         }
     }
     val phaseValue = phase
-    // Knob berdenyut (skala 1↔1,15, 900ms, spec §5.6) — hanya saat jalan.
     val knobPulse = if (flowing) {
         val pulseTransition = rememberInfiniteTransition(label = "knob-pulse")
         pulseTransition.animateFloat(
@@ -144,9 +100,6 @@ fun ArusWaveProgress(
         1f
     }
     val density = LocalDensity.current
-    // v1.10.24: amplitudo responsif (hanya pemanggil opt-in) —
-    // animasi 450ms FastOutSlowIn; reduced-motion = satu amplitudo
-    // statis (DetailMotionSpec.waveAmplitudeDp).
     val waveTokens = CurrentTokens
     val animatedAmplitude by animateDpAsState(
         targetValue = if (responsiveAmplitude) {
@@ -170,10 +123,6 @@ fun ArusWaveProgress(
             .then(
                 if (onSeek != null) {
                     Modifier.pointerInput(Unit) {
-                        // Tap + seret dalam satu gesture: tekan langsung
-                        // seek, geser sambil menahan terus seek, lepas
-                        // selesai. Event di-consume supaya klik induk
-                        // (mis. mini player) tidak ikut terpanggil.
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             onSeek((down.position.x / size.width).coerceIn(0f, 1f))
@@ -188,8 +137,6 @@ fun ArusWaveProgress(
                                 change.consume()
                                 current = change
                             }
-                            // Jari terangkat — pemanggil boleh memberi
-                            // feedback (haptic) bahwa seek selesai.
                             onSeekEnd?.invoke()
                         }
                     }
@@ -220,16 +167,12 @@ fun ArusWaveProgress(
         }
 
         val style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        // Track (redup) — gelombang penuh.
         drawPath(wavePath(0f), waveColorA.copy(alpha = trackAlpha), style = style)
         drawPath(wavePath(PI.toFloat()), waveColorB.copy(alpha = trackAlpha), style = style)
-        // Isian (jelas) — dibatasi sampai progress.
         clipRect(right = width * frac) {
             drawPath(wavePath(0f), waveColorA, style = style)
             drawPath(wavePath(PI.toFloat()), waveColorB, style = style)
         }
-        // v1.0.3: tick penanda segmen (SponsorBlock) — di atas
-        // gelombang, tidak kena clipRect isian.
         for (marker in markers) {
             val m = marker.coerceIn(0f, 1f)
             val x = width * m
@@ -242,8 +185,6 @@ fun ArusWaveProgress(
                 cap = StrokeCap.Round,
             )
         }
-        // Knob putih 12dp (diameter, radius 6dp) + halo lembut — spec §5.3.
-        // Radius dikali denyut knob saat lagu jalan.
         if (showKnob && frac > 0f && frac < 1f) {
             val knobX = width * frac
             val knobY = centerY + amplitudePx *
@@ -267,10 +208,6 @@ fun ArusWaveProgress(
     }
 }
 
-/**
- * Hiasan Garis Arus (non-interaktif) untuk Kartu Poster — gelombang
- * mengalir pelan, tanpa knob dan tanpa progress.
- */
 @Composable
 fun ArusWaveDecoration(
     playing: Boolean,
@@ -279,7 +216,6 @@ fun ArusWaveDecoration(
 ) {
     val reducedMotion = rememberReducedMotion()
     val animated = playing && !reducedMotion
-    // Transisi fase HANYA dibuat saat mengalir (lihat ArusWaveProgress).
     val phaseValue = if (animated) {
         val transition = rememberInfiniteTransition(label = "arus-decor")
         transition.animateFloat(
@@ -323,12 +259,6 @@ fun ArusWaveDecoration(
     }
 }
 
-/**
- * Hiasan Garis Arus di Kartu Poster (v1.7, dari screenshot Beranda):
- * anyaman HIJAU + KREM di kiri bawah poster — bukan hijau/merah.
- * Dua gelombang sinus berlawanan fase, mengalir pelan saat lagu
- * jalan, diam saat pause / reduced-motion. Tanpa knob, tanpa progress.
- */
 @Composable
 fun PosterWaveDecoration(
     playing: Boolean,
@@ -379,11 +309,6 @@ fun PosterWaveDecoration(
     }
 }
 
-/**
- * Rata-rata RGB artwork 64×64 (sampling step 4, piksel transparan
- * dilewati) lewat singleton Coil yang sama dengan CoverArt — tidak ada
- * unduhan kedua. Null = artwork kosong/gagal. Dipanggil di IO.
- */
 private suspend fun extractArtworkAverageColor(
     context: android.content.Context,
     imageUrl: String,
@@ -419,15 +344,6 @@ private suspend fun extractArtworkAverageColor(
     return Triple((rSum / count).toInt(), (gSum / count).toInt(), (bSum / count).toInt())
 }
 
-/**
- * Warna dominan artwork — untuk latar detail lagu yang "ketint" warna
- * cover (pola YTM). Diambil dari bitmap cover 64×64 lewat Coil, lalu
- * digelapkan. Fallback netral kalau tidak ada gambar / gagal.
- *
- * v1.10.31: state TANPA kunci imageUrl — warna lagu sebelumnya
- * dipertahankan selama artwork lagu baru dimuat (tanpa kedip ke
- * fallback tiap ganti lagu); gagal total tetap jatuh ke fallback.
- */
 @Composable
 fun rememberDominantColor(imageUrl: String?, fallback: Color = DetailBgFallback): Color {
     val context = LocalContext.current
@@ -441,7 +357,6 @@ fun rememberDominantColor(imageUrl: String?, fallback: Color = DetailBgFallback)
             runCatching { extractArtworkAverageColor(context, imageUrl) }.getOrNull()
         }
         color = avg?.let { (r, g, b) ->
-            // Gelapkan 62% menuju hitam — latar detail harus tetap gelap.
             Color(
                 red = (r * 0.38f).toInt(),
                 green = (g * 0.38f).toInt(),
@@ -452,19 +367,8 @@ fun rememberDominantColor(imageUrl: String?, fallback: Color = DetailBgFallback)
     return color
 }
 
-/** Warna panel lembar detail turunan artwork: panel + mini-header, satu keluarga. */
 data class DetailPanelColors(val panel: Color, val miniHeader: Color)
 
-/**
- * Warna panel detail dari artwork lagu (v1.10.31): hue artwork
- * dipertahankan, value ditahan di pita gelap (lihat ArtworkColors)
- * supaya teks yang warnanya TETAP (DetailTextPrimary/Secondary,
- * DetailAccent) selalu terbaca. Null = tanpa artwork / ekstraksi
- * gagal → pemanggil memakai warna tetap lama (#3D3119/#403517/
- * #473706). Warna lagu sebelumnya dipertahankan selama ekstraksi
- * lagu baru berjalan (tanpa kedip ke fallback); lagu tanpa artwork
- * langsung null (tidak mewarisi warna lagu sebelumnya).
- */
 @Composable
 fun rememberDetailPanelColors(imageUrl: String?): DetailPanelColors? {
     val context = LocalContext.current
@@ -488,29 +392,10 @@ fun rememberDetailPanelColors(imageUrl: String?): DetailPanelColors? {
     )
 }
 
-/** Sepasang warna anyaman Garis Arus: strand A (fase 0) + strand B (fase π). */
 data class WavePalette(val colorA: Color, val colorB: Color)
 
-/** Gelombang tanpa artwork: MERAH + HIJAU MUDA (v1.10.6, koreksi user). */
 val WaveFallbackPalette = WavePalette(WaveLightGreen, WaveRed)
 
-/**
- * Palet gelombang Garis Arus dari ARTWORK lagu (v1.10.6).
- *
- * Dua warna diekstrak dari bitmap artwork 64×64 yang SUDAH dimuat
- * app (singleton Coil yang sama dengan CoverArt — tidak ada unduhan
- * kedua): warna dominan + warna pendamping yang hue-nya berjarak
- * (harmonis, bukan kembar), lalu dinormalisasi ke saturasi/value
- * menengah supaya terbaca di strip terang maupun latar detail
- * gelap. Ini proksi suasana dari artwork — BUKAN analisis audio /
- * mood detection (tidak ada).
- *
- * Transisi HALUS: warna target dianimasikan 600ms; selama artwork
- * lagu baru masih dimuat, warna lagu sebelumnya dipertahankan
- * (tanpa kedip ke fallback); bila artwork kosong/gagal total,
- * target = fallback merah + hijau muda. Tanpa artwork (lagu lokal
- * tanpa cover / URL kosong) langsung fallback.
- */
 @Composable
 fun rememberWavePalette(imageUrl: String?): WavePalette {
     val context = LocalContext.current
@@ -533,14 +418,11 @@ fun rememberWavePalette(imageUrl: String?): WavePalette {
         val extracted = withContext(Dispatchers.IO) {
             runCatching { extractWavePalette(context, imageUrl) }.getOrNull()
         }
-        // Gagal total (artwork rusak/offline): fallback — transisi
-        // animasi yang membuatnya halus, bukan kedipan.
         target = extracted ?: WaveFallbackPalette
     }
     return WavePalette(animatedA, animatedB)
 }
 
-/** Kuantisasi palet 2 warna dari bitmap artwork (jalan di IO). Null = gagal. */
 private suspend fun extractWavePalette(context: android.content.Context, imageUrl: String): WavePalette? {
     val loader = coil.Coil.imageLoader(context)
     val result = loader.execute(
@@ -553,7 +435,6 @@ private suspend fun extractWavePalette(context: android.content.Context, imageUr
     val drawable = (result as? SuccessResult)?.drawable as? BitmapDrawable
         ?: return null
     val bmp = drawable.bitmap
-    // Hitung bucket warna 4-bit per kanal.
     val counts = HashMap<Int, Int>()
     val step = 2
     for (y in 0 until bmp.height step step) {
@@ -571,8 +452,6 @@ private suspend fun extractWavePalette(context: android.content.Context, imageUr
     val dominantKey = ranked.first().key
     val dominantHsv = FloatArray(3)
     android.graphics.Color.colorToHSV(bucketCenter(dominantKey), dominantHsv)
-    // Pendamping: bucket terbanyak yang hue-nya berjarak ≥50° dari
-    // dominan; kalau tidak ada, bucket terbanyak kedua.
     val companionKey = ranked.firstOrNull { entry ->
         if (entry.key == dominantKey) return@firstOrNull false
         val hsv = FloatArray(3)
@@ -587,7 +466,6 @@ private suspend fun extractWavePalette(context: android.content.Context, imageUr
     )
 }
 
-/** Tengah bucket 4-bit → warna ARGB (alpha penuh). */
 private fun bucketCenter(key: Int): Int {
     val r = ((key shr 8) and 0xF) * 16 + 8
     val g = ((key shr 4) and 0xF) * 16 + 8
@@ -595,11 +473,6 @@ private fun bucketCenter(key: Int): Int {
     return android.graphics.Color.rgb(r, g, b)
 }
 
-/**
- * Normalisasi warna palet: saturasi diangkat (≥0,55) dan value
- * dijaga menengah (0,45–0,75) supaya gelombang terbaca di strip
- * kertas terang maupun latar detail gelap.
- */
 private fun normalizePaletteColor(argb: Int): Color {
     val hsv = FloatArray(3)
     android.graphics.Color.colorToHSV(argb, hsv)
@@ -609,12 +482,6 @@ private fun normalizePaletteColor(argb: Int): Color {
     return Color(normalized)
 }
 
-/**
- * Prefetch artwork lagu-lagu berikutnya ke cache Coil (v1.6) —
- * dipanggil saat lagu berganti, supaya cover lagu berikutnya sudah
- * siap saat gilirannya tiba (tanpa placeholder berkedip). Enqueue
- * tanpa target = hanya mengisi cache, tidak menampilkan apa-apa.
- */
 fun prefetchArtwork(context: android.content.Context, urls: List<String?>) {
     val loader = coil.Coil.imageLoader(context)
     for (url in urls) {

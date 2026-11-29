@@ -109,10 +109,16 @@ import com.sonara.app.data.YoutubeMusicApi
 import com.sonara.app.data.GenreApi
 import org.json.JSONObject
 import com.sonara.app.data.ArtistApi
-import com.sonara.app.data.FOLLOWED_REFRESH_MAX_ARTISTS
+import com.sonara.app.data.BecauseRow
 import com.sonara.app.data.FollowedArtist
+import com.sonara.app.data.TasteProfile
+import com.sonara.app.data.computeTasteProfile
+import com.sonara.app.data.dominantDayPart
+import com.sonara.app.data.freshFindTracks
+import com.sonara.app.data.toTrack
 import com.sonara.app.data.FollowedShow
 import com.sonara.app.data.followKey
+import com.sonara.app.data.followedCacheEntryFor
 import com.sonara.app.data.followedCacheStale
 import com.sonara.app.data.mergeFollowedReleases
 import com.sonara.app.data.displayArtist
@@ -164,6 +170,7 @@ import com.sonara.app.ui.theme.Sizes
 import com.sonara.app.ui.theme.Type
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -182,11 +189,6 @@ enum class Screen(val title: String) {
     CRASH("Crash Report"),
 }
 
-/**
- * State aplikasi: dipegang sekali di root (bukan ViewModel terpisah,
- * supaya build manual tetap sederhana). Semua panggilan jaringan
- * jalan di Dispatchers.IO lewat coroutineScope.
- */
 class SonaraState(val app: SonaraApplication) {
     val store = app.store
     val player = app.player
@@ -198,19 +200,8 @@ class SonaraState(val app: SonaraApplication) {
     var searchError by mutableStateOf<String?>(null)
     var searchSource by mutableStateOf("All")
 
-    // ---- Data Beranda (dipegang di root, BUKAN di HomeScreen) ----
-    // Polish v1.5: sebelumnya data Beranda hidup di HomeScreen, dan
-    // AnimatedContent membuang komposisinya tiap ganti tab — kembali ke
-    // Beranda selalu memuat ulang + spinner + kedip. Sekarang data
-    // dimuat sekali dan bertahan antar tab; refresh hanya saat tombol
-    // "Coba Lagi" ditekan.
     val ytmApi = YoutubeMusicApi()
 
-    /**
-     * Durasi lagu per videoId (v1.10.31): jalur feed tidak membawa
-     * durasi — baris yang tampil meminta durasinya lewat lookupVideo,
-     * hasilnya di-cache + dipersistensikan. Lihat [TrackDurations].
-     */
     val durations = TrackDurations(
         loadPersisted = { store.durationCache() },
         savePersisted = { store.saveDurationCache(it) },
@@ -234,10 +225,6 @@ class SonaraState(val app: SonaraApplication) {
         private set
     private var homeStale = false
 
-    // ---- Artwork tile Browse (v1.10.6) ----
-    // Nama kategori -> URL artwork hasil teratas pencarian YTM
-    // (gl=US/hl=en). Dimuat SEKALI dan ditahan di root (bertahan
-    // antar tab/recomposition); null/absen = fallback tile warna.
     var genreArtworks by mutableStateOf<Map<String, String?>>(emptyMap())
         private set
     private var genreArtworksLoading = false
@@ -251,9 +238,6 @@ class SonaraState(val app: SonaraApplication) {
                 "Indie" to "Indie",
                 "Heartbreak" to "Heartbreak",
                 "Rock" to "Rock",
-                // v1.10.7: artwork untuk semua kategori Browse baru
-                // (nama harus sama persis dengan GenreTileData.name —
-                // tile mencarinya lewat state.genreArtworks[name]).
                 "Dangdut" to "Dangdut",
                 "K-Pop" to "K-Pop",
                 "Hip-Hop" to "Hip-Hop",
@@ -277,9 +261,6 @@ class SonaraState(val app: SonaraApplication) {
 
     fun loadHome(scope: kotlinx.coroutines.CoroutineScope) {
         if (homeLoading) {
-            // Muat ulang diminta saat muatan sedang jalan — tandai,
-            // muat ulang sekali setelah muatan ini selesai, bukan
-            // menumpuk coroutine.
             homeStale = true
             return
         }
@@ -287,12 +268,6 @@ class SonaraState(val app: SonaraApplication) {
         homeLoaded = false
         homeFailed = false
         scope.launch {
-            // v1.10.25: feed Indonesia — query Indonesia + gl=ID/hl=id
-            // lewat jalur Kotlin yang dipaksa (pola Charts 10.19;
-            // mesin Go mengabaikan gl/hl dan tidak bisa diprobe dari
-            // VM). Jalur pencarian biasa user tidak berubah
-            // (default gl=ID/hl=id). Feed global tetap ada lewat
-            // chip Global di Charts.
             val trendingDef = async(Dispatchers.IO) {
                 ytmApi.search(HOME_TRENDING_QUERY, gl = "ID", hl = "id", forceKotlin = true)
             }
@@ -318,12 +293,6 @@ class SonaraState(val app: SonaraApplication) {
         }
     }
 
-    // ---- Seksi Home + Charts baru (v1.10.18) -------------------------
-    // Semua dari pencarian YTM asli (v1.10.25: gl=ID/hl=id jalur
-    // Kotlin yang dipaksa, kecuali Charts Global) atau data lokal asli.
-    // Dimuat SEKALI per sesi (guard seperti genreArtworks); gagal per
-    // seksi → list kosong → UI menampilkan empty state per seksi,
-    // tidak pernah mengosongkan seluruh Home.
     var sectionCommunity by mutableStateOf<List<Track>>(emptyList())
         private set
     var sectionWorkout by mutableStateOf<List<Track>>(emptyList())
@@ -339,17 +308,12 @@ class SonaraState(val app: SonaraApplication) {
         sectionsLoading = true
         scope.launch {
             val communityDef = async(Dispatchers.IO) {
-                // v1.10.25: query + region Indonesia, jalur Kotlin
-                // (pola Charts 10.19) — lihat COMMUNITY_PICKS_QUERY.
                 ytmApi.search(COMMUNITY_PICKS_QUERY, gl = "ID", hl = "id", forceKotlin = true)
             }
             val workoutDef = async(Dispatchers.IO) {
-                // v1.10.25: sama — lihat WORKOUT_QUERY.
                 ytmApi.search(WORKOUT_QUERY, gl = "ID", hl = "id", forceKotlin = true)
             }
             val releasesDef = async(Dispatchers.IO) {
-                // v1.10.19: query + region Indonesia, jalur Kotlin
-                // (Go mengabaikan gl/hl) — lihat NEW_RELEASES_QUERY.
                 ytmApi.search(NEW_RELEASES_QUERY, gl = "ID", hl = "id", forceKotlin = true)
             }
             sectionCommunity = communityDef.await().getOrDefault(emptyList()).take(6)
@@ -360,17 +324,121 @@ class SonaraState(val app: SonaraApplication) {
         }
     }
 
-    // ---- Rak "New from artists you follow" (v1.10.21) ----
-    // Diambil saat Home dibuka (tanpa background work/notifikasi):
-    // cache per artis dulu (rak langsung tampil), lalu refresh
-    // maksimal 5 artis yang cache-nya basi (> 1 jam). Himpunan
-    // diikuti + cache LOKAL saja — cakupan sync tidak berubah.
     var followedReleases by mutableStateOf<List<Track>>(emptyList())
         private set
-    /** Bertambah tiap follow/unfollow — UI membaca ulang status follow. */
     var followedVersion by mutableStateOf(0)
         private set
     private var followedLoading = false
+    private var followedReloadPending = false
+
+    var tasteVersion by mutableStateOf(0)
+        private set
+
+    fun bumpTasteVersion() {
+        tasteVersion++
+    }
+
+    fun tasteProfileNow(): TasteProfile {
+        val now = System.currentTimeMillis()
+        val fs = store.feedbackFilterState(now)
+        return computeTasteProfile(
+            store.playCounts(), store.playEvents(), store.likedTracks(),
+            store.followedArtists(), store.recentSearches(), store.tasteSeed(),
+            fs.hiddenArtistKeys, fs.notInterested, now,
+        )
+    }
+
+    fun preferredDayPart(): String? =
+        dominantDayPart(store.playEvents(), System.currentTimeMillis())?.first
+
+    var becauseRows by mutableStateOf<List<BecauseRow>>(emptyList())
+        private set
+    private var becauseLoading = false
+
+    fun loadBecauseRows(scope: kotlinx.coroutines.CoroutineScope) {
+        if (becauseLoading) return
+        val profile = tasteProfileNow()
+        val topArtists = profile.topArtists.take(3).map { it.artist }
+        if (topArtists.isEmpty()) {
+            becauseRows = emptyList()
+            return
+        }
+        becauseLoading = true
+        scope.launch {
+            val rows = ArrayList<BecauseRow>()
+            val now = System.currentTimeMillis()
+            val fs = store.feedbackFilterState(now)
+            for (artist in topArtists) {
+                val similar = withContext(Dispatchers.IO) {
+                    runCatching {
+                        ArtistApi.fetchArtistProfile(ytmApi, artist, null)
+                    }.getOrNull()?.similarArtists.orEmpty().take(3)
+                }
+                if (similar.isEmpty()) continue
+                val tracks = ArrayList<Track>()
+                val seen = HashSet<String>()
+                for (sim in similar) {
+                    val found = withContext(Dispatchers.IO) {
+                        ytmApi.search(sim.name, gl = "ID", hl = "id", forceKotlin = true)
+                            .getOrDefault(emptyList())
+                    }
+                    for (t in found.take(2)) {
+                        if (seen.add(t.id)) tracks.add(t)
+                    }
+                }
+                val visible = com.sonara.app.data.filterHiddenTracks(
+                    tracks, fs.hiddenArtistKeys, fs.hiddenTrackIds, fs.notInterested, now,
+                )
+                if (visible.isNotEmpty()) {
+                    rows.add(
+                        BecauseRow(
+                            artist = artist,
+                            tracks = visible.take(6),
+                            reason = "Because you listened to $artist",
+                        ),
+                    )
+                }
+            }
+            becauseRows = rows
+            becauseLoading = false
+        }
+    }
+
+    var freshFinds by mutableStateOf<List<Track>>(emptyList())
+        private set
+    private var freshFindsDay = -1L
+    private var freshFindsLoading = false
+
+    fun loadFreshFinds(scope: kotlinx.coroutines.CoroutineScope) {
+        val today = com.sonara.app.data.PlayEvents.epochDay(System.currentTimeMillis())
+        if (freshFindsLoading || (freshFindsDay == today && freshFinds.isNotEmpty())) return
+        val seedTrack = store.playCounts()
+            .sortedWith(compareByDescending<com.sonara.app.data.PlayCount> { it.count }
+                .thenByDescending { it.lastPlayedAtMs })
+            .firstOrNull { !it.track.youtubeVideoId.isNullOrBlank() }?.track
+            ?: return
+        freshFindsLoading = true
+        scope.launch {
+            val now = System.currentTimeMillis()
+            val fs = store.feedbackFilterState(now)
+            val playedArtists = store.playCounts()
+                .map { displayArtist(it.track.artist).lowercase() }
+                .filter { it.isNotEmpty() }.toSet()
+            val knownIds = store.knownTracks().map { it.id }.toSet()
+            val items = withContext(Dispatchers.IO) {
+                YoutubeMusicApi().fetchRadio(seedTrack.youtubeVideoId!!)
+                    .getOrNull().orEmpty()
+            }
+            freshFinds = freshFindTracks(
+                items.map { it.toTrack() },
+                playedArtists, knownIds,
+                fs.hiddenArtistKeys, fs.hiddenTrackIds, fs.notInterested, now,
+                limit = 10,
+            )
+            freshFindsDay = today
+            freshFindsLoading = false
+        }
+    }
 
     fun setArtistFollowed(name: String, browseId: String?, followed: Boolean) {
         val key = followKey(name, browseId)
@@ -385,7 +453,6 @@ class SonaraState(val app: SonaraApplication) {
         )
         followedVersion++
         if (!followed) {
-            // Cache artis itu sudah dihapus di store — rak ikut segar.
             followedReleases = mergeFollowedReleases(
                 store.followedArtists()
                     .map { store.followedReleaseCache()[it.key]?.second.orEmpty() },
@@ -393,8 +460,6 @@ class SonaraState(val app: SonaraApplication) {
         }
     }
 
-    // ---- Follow acara podcast (v1.0.5) — lokal saja, cakupan sync tak berubah. ----
-    /** Bertambah tiap follow/unfollow acara — UI membaca ulang status follow. */
     var podcastFollowVersion by mutableStateOf(0)
         private set
 
@@ -404,7 +469,10 @@ class SonaraState(val app: SonaraApplication) {
     }
 
     fun loadFollowedReleases(scope: kotlinx.coroutines.CoroutineScope) {
-        if (followedLoading) return
+        if (followedLoading) {
+            followedReloadPending = true
+            return
+        }
         val followed = store.followedArtists()
         if (followed.isEmpty()) {
             followedReleases = emptyList()
@@ -413,44 +481,53 @@ class SonaraState(val app: SonaraApplication) {
         val cache = store.followedReleaseCache()
         followedReleases = mergeFollowedReleases(
             followed.map { cache[it.key]?.second.orEmpty() },
-        )
+        ).sortedByDescending { it.year }
         followedLoading = true
         scope.launch {
             val now = System.currentTimeMillis()
             val stale = followed
                 .filter { followedCacheStale(cache[it.key]?.first, now) }
-                .take(FOLLOWED_REFRESH_MAX_ARTISTS)
             if (stale.isNotEmpty()) {
                 val updated = cache.toMutableMap()
                 for (artist in stale) {
+                    delay(150)
                     val profile = withContext(Dispatchers.IO) {
                         runCatching {
                             ArtistApi.fetchArtistProfile(ytmApi, artist.name, artist.browseId)
                         }.getOrNull()
                     } ?: continue
-                    // Lagu yang bisa diputar dari profil artis
-                    // (top songs via browse yang sudah ada). Artis
-                    // yang tidak mengembalikan apa pun = tidak ada
-                    // item — tidak ada konten palsu.
-                    val tracks = profile.topSongs.take(3)
+                    val fromProfile = profile.topSongs.take(3)
                         .map { ytmApi.trackFromResult(it) }
-                    updated[artist.key] = now to tracks
+                    val tracks = when {
+                        fromProfile.isNotEmpty() -> fromProfile
+                        profile.searchTracks.isNotEmpty() ->
+                            profile.searchTracks.take(3)
+                        else -> withContext(Dispatchers.IO) {
+                            ytmApi.search(
+                                artist.name, gl = "ID", hl = "id",
+                                forceKotlin = true,
+                            ).getOrDefault(emptyList())
+                        }.take(3)
+                    }
+                    followedCacheEntryFor(tracks, now)?.let {
+                        updated[artist.key] = it
+                    }
                 }
                 store.saveFollowedReleaseCache(updated)
                 val all = store.followedArtists()
                 val fresh = store.followedReleaseCache()
                 followedReleases = mergeFollowedReleases(
                     all.map { fresh[it.key]?.second.orEmpty() },
-                )
+                ).sortedByDescending { it.year }
             }
             followedLoading = false
+            if (followedReloadPending) {
+                followedReloadPending = false
+                loadFollowedReleases(scope)
+            }
         }
     }
 
-    // Feed per mood (v1.10.18; v1.10.25: query Indonesia + ID/id):
-    // "All" memakai feed Beranda loadHome (tidak ada pemuatan
-    // tambahan); mood lain memuat satu query bertema lewat jalur
-    // search yang sama (jalur Kotlin dipaksa).
     var moodTracks by mutableStateOf<List<Track>>(emptyList())
         private set
     var moodLoading by mutableStateOf(false)
@@ -463,9 +540,6 @@ class SonaraState(val app: SonaraApplication) {
         scope.launch {
             val q = moodQueries(mood).first()
             moodTracks = withContext(Dispatchers.IO) {
-                // v1.10.25: jalur Kotlin dipaksa supaya gl/hl dari
-                // moodQueries (ID/id) benar-benar berlaku — mesin Go
-                // mengabaikan gl/hl (pola Charts 10.19).
                 ytmApi.search(q.query, gl = q.gl, hl = q.hl, forceKotlin = true)
             }.getOrDefault(emptyList()).take(12)
             moodLoadedFor = mood
@@ -473,9 +547,6 @@ class SonaraState(val app: SonaraApplication) {
         }
     }
 
-    // Charts (v1.10.18): dibangun dari pencarian trending/top dengan
-    // jalur Kotlin yang dipaksa (Go mengabaikan gl/hl) supaya chip
-    // region benar-benar mengubah hasil. Provenance jujur di UI.
     var chartRegion by mutableStateOf(ChartRegion.GLOBAL)
         private set
     var chartData by mutableStateOf<ChartData?>(null)
@@ -509,12 +580,6 @@ class SonaraState(val app: SonaraApplication) {
         }
     }
 
-    // ---- Halaman genre (v1.10.33) ----
-    // Cache per label (judul + query); judul halaman dari respons
-    // browse (bukan label mentah) bila jalur browse berhasil.
-    // Respons Explore (tombol genre + params) diambil SEKALI per sesi
-    // — guard seperti genreArtworks; gagal = semua label jatuh ke
-    // jalur fallback search, bukan halaman rusak.
     var genrePage by mutableStateOf<GenreApi.GenrePageData?>(null)
         private set
     var genrePageLabel by mutableStateOf("")
@@ -540,7 +605,6 @@ class SonaraState(val app: SonaraApplication) {
         scope.launch {
             var page: GenreApi.GenrePageData? = null
             withContext(Dispatchers.IO) {
-                // Jalur browse: params dari respons Explore (cache sesi).
                 if (genreExploreRoot == null && !genreExploreLoading) {
                     genreExploreLoading = true
                     genreExploreRoot = ytmApi.browse(GenreApi.EXPLORE_BROWSE_ID).getOrNull()
@@ -561,10 +625,6 @@ class SonaraState(val app: SonaraApplication) {
                         page = parsed
                     }
                 }
-                // Jalur fallback: pencarian biasa. Semua hasil tampil di
-                // Songs; seksi Videos/playlist/album TIDAK dibuat-buat
-                // (lihat GenreApi) — halaman fallback hanya punya seksi
-                // yang datanya benar-benar ada.
                 if (page == null) {
                     val results = ytmApi.search(query, gl = "ID", hl = "id", forceKotlin = true)
                         .getOrDefault(emptyList())
@@ -605,12 +665,6 @@ class SonaraState(val app: SonaraApplication) {
         }
     }
 
-    /**
-     * Track koleksi (playlist VL… / album MPRE…) untuk diputar —
-     * browse + parse, blocking; panggil dari Dispatchers.IO.
-     * Kosong = koleksi gagal dimuat (pemanggil menampilkan toast
-     * jujur, bukan antrean palsu).
-     */
     fun fetchCollectionTracks(browseId: String): List<Track> {
         val root = ytmApi.browse(browseId).getOrNull() ?: return emptyList()
         return GenreApi.parseCollectionItems(root).map { GenreApi.genreSongToTrack(it) }
@@ -618,22 +672,14 @@ class SonaraState(val app: SonaraApplication) {
 
 }
 
-/** Fase transisi hero artwork (v1.6): cover mini player morph jadi artwork detail. */
 private enum class HeroPhase { Hidden, Opening, Open, Closing }
 
 @Composable
 fun SonaraApp(app: SonaraApplication, crashReport: String?, onCrashHandled: () -> Unit) {
     val state = remember { SonaraState(app) }
     var screen by remember { mutableStateOf(Screen.HOME) }
-    // ---- Tumpukan navigasi (v1.10.1: tombol Back di semua layar) ----
-    // Elemen terakhir == layar aktif. Setiap pindah tab / buka detail /
-    // buka Pengaturan / buka laporan crash mendorong layar ke tumpukan;
-    // Back mengambil layar sebelumnya. Tumpukan TIDAK pernah kosong.
     var navStack by remember { mutableStateOf(listOf(Screen.HOME)) }
     val activity = LocalContext.current as? Activity
-    // v1.10.6: auto-sync foreground — ON_START: sync langsung (tenang)
-    // + mulai loop 60 detik; ON_STOP: hentikan loop. Tidak ada
-    // background work periodik 1 menit (batas platform, BUILD doc).
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -656,32 +702,25 @@ fun SonaraApp(app: SonaraApplication, crashReport: String?, onCrashHandled: () -
         navStack = navStack + target
         screen = target
     }
-    /** Kembali satu langkah. True bila ada layar sebelumnya. */
     fun popStack(): Boolean {
         if (navStack.size <= 1) return false
         navStack = navStack.dropLast(1)
         screen = navStack.last()
         return true
     }
-    /** Aksi Back terpadu: pop tumpukan, atau ke latar belakang di root. */
     fun handleBackPress() {
         if (!popStack()) {
             activity?.moveTaskToBack(true)
         }
     }
-    // Tombol Back sistem Android → tumpukan yang sama dengan tombol
-    // Back di layar. Handler yang lebih dalam (detail, sheet, tampilan
-    // detail Koleksi) lebih dulu menangani Back saat aktif.
     BackHandler(enabled = true) { handleBackPress() }
     var showCrash by remember { mutableStateOf(crashReport != null) }
     var pendingSearchQuery by remember { mutableStateOf<String?>(null) }
-    // v1.10.18: target profil artis (nama + browseId bila diketahui).
     var artistTarget by remember { mutableStateOf<ArtistTarget?>(null) }
     fun openArtist(name: String, browseId: String?) {
         artistTarget = ArtistTarget(name, browseId)
         navigateTo(Screen.ARTIST_PROFILE)
     }
-    // v1.0.5: target halaman acara podcast (browseId MPSP… + judul fallback).
     var podcastTarget by remember { mutableStateOf<PodcastTarget?>(null) }
     fun openPodcastShow(browseId: String, title: String) {
         podcastTarget = PodcastTarget(browseId, title)
@@ -691,9 +730,6 @@ fun SonaraApp(app: SonaraApplication, crashReport: String?, onCrashHandled: () -
     val haptic = rememberHaptic()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    // v1.10.16: Undo swipe-hapus antrean — snackbar "Removed from
-    // queue" + aksi Undo (4 detik) → lagu disisipkan kembali di
-    // posisi semula via insertIntoQueue (queueUid dipertahankan).
     fun handleQueueItemRemoved(track: Track, index: Int) {
         scope.launch {
             val result = snackbarHostState.showSnackbar(
@@ -710,34 +746,17 @@ fun SonaraApp(app: SonaraApplication, crashReport: String?, onCrashHandled: () -
     val currentTrack by app.player.currentTrack.collectAsState()
     val isPlaying by app.player.isPlaying.collectAsState()
     val positionMs by app.player.positionMs.collectAsState()
-    // v1.10.6: palet Garis Arus strip dari artwork lagu yang sedang
-    // diputar (fallback merah + hijau muda bila tanpa artwork).
     val wavePalette = rememberWavePalette(currentTrack?.imageUrl)
     val durationMs by app.player.durationMs.collectAsState()
     val playerError by app.player.error.collectAsState()
 
-    // v1.10.42: layar Jam penuh (tab ke-4) menggantikan sheet kecil
-    // Start/Join 10.14 — masuk sesi dari tab Jam, mark header, atau
-    // deep link. Kartu nempel/chip ramping tetap membuka sheet
-    // overlay (JamSheetOverlay) seperti sebelumnya.
     val jamUiState by state.jam.uiState.collectAsState()
-    // v1.10.18: UI Jam mekar kini BOTTOM SHEET OVERLAY (bukan kartu
-    // nempel) — dibuka dari chip ramping di chrome bawah / pill
-    // header. Sesi berakhir → sheet menutup sendiri.
     var jamSheetOpen by remember { mutableStateOf(false) }
     LaunchedEffect(jamUiState.active) {
         if (!jamUiState.active) jamSheetOpen = false
     }
     val guestLocked = rememberGuestLocked(state)
     val jamContext = LocalContext.current
-    /**
-     * Gerbang kontrol playback (v1.10.42): tamu di sesi aktif TIDAK
-     * memutar lokal. Kontrol bersama MATI → toast host-only
-     * (perilaku lama, guestLocked). Kontrol bersama NYALA →
-     * permintaan kontrol dikirim ke host (pola jumpRequests);
-     * toast hanya bila manager mengembalikan pesan (mis. sesi
-     * berakhir di tengah jalan). Di luar sesi: aksi lokal biasa.
-     */
     fun guardedPlayback(
         action: JamControlAction,
         positionMs: Long = 0L,
@@ -756,12 +775,6 @@ fun SonaraApp(app: SonaraApplication, crashReport: String?, onCrashHandled: () -
         local()
     }
 
-    // v1.10.11/10.18/10.42: deep link Jam (custom scheme / App Link
-    // https) — konsumsi SEKALI dari Application, buka LAYAR Jam
-    // dengan kode terisi. Penanganan join-nya di JamScreen
-    // (JamEmptyState: auto-join bila sudah login, login dulu bila
-    // belum, konfirmasi bila sudah di sesi lain) — di sini hanya
-    // meneruskan kode + navigasi.
     val pendingJamCode by app.pendingJamCode.collectAsState()
     var deepLinkJoinCode by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(pendingJamCode) {
@@ -771,28 +784,16 @@ fun SonaraApp(app: SonaraApplication, crashReport: String?, onCrashHandled: () -
         navigateTo(Screen.JAM)
     }
 
-    // ---- Transisi hero artwork (v1.6) ----
-    // Dua rect diukur di koordinat jendela yang sama, lalu diubah ke
-    // koordinat lokal root (rootOrigin) supaya overlay sejajar persis
-    // dengan kedua cover aslinya. heroTarget hanya diperbarui saat
-    // artwork sedang diam (bukan saat morph berjalan) supaya overlay
-    // tidak mengejar target yang bergerak.
     val reducedMotion = rememberReducedMotion()
     var heroFrom by remember { mutableStateOf<Rect?>(null) }
     var heroTarget by remember { mutableStateOf<Rect?>(null) }
     var heroPhase by remember { mutableStateOf(HeroPhase.Hidden) }
     var heroTrack by remember { mutableStateOf<Track?>(null) }
     var rootOrigin by remember { mutableStateOf(Offset.Zero) }
-    // Morph dijalankan sebagai progres 0→1 + lerp antar-rect (bukan
-    // Animatable<Rect>: Rect.VectorConverter tidak tersedia di
-    // animation-core 1.7.0 pada build manual ini).
     val heroProgress = remember { Animatable(0f) }
     var heroFromRect by remember { mutableStateOf<Rect?>(null) }
     var heroToRect by remember { mutableStateOf<Rect?>(null) }
     val density = LocalDensity.current
-    // v1.10.18: auto-hide chrome bawah saat scroll (logika murni di
-    // ChromeVisibilityState; ambang ~36dp dari densitas layar).
-    // `visible` di kelas itu var biasa — cermin Compose-nya di sini.
     val chromeVisibility = remember {
         ChromeVisibilityState(with(density) { 36.dp.roundToPx() })
     }
@@ -804,7 +805,6 @@ fun SonaraApp(app: SonaraApplication, crashReport: String?, onCrashHandled: () -
         chromeVisibility.forceVisible()
         chromeVisible = true
     }
-    // Ganti lagu / pindah layar → chrome harus terlihat.
     LaunchedEffect(currentTrack?.id) { showChromeNow() }
     LaunchedEffect(screen) { showChromeNow() }
     fun toLocal(windowRect: Rect): Rect =
@@ -827,16 +827,10 @@ fun SonaraApp(app: SonaraApplication, crashReport: String?, onCrashHandled: () -
         if (!reducedMotion && from != null && target != null && heroPhase == HeroPhase.Open) {
             heroPhase = HeroPhase.Closing
         } else if (!popStack()) {
-            // Pengaman: tumpukan hanya berisi detail — kembali ke Beranda.
             screen = Screen.HOME
         }
     }
 
-    // v1.10.21: link YouTube Music dari app lain — konsumsi SEKALI,
-    // resolve metadata via jalur /player yang sudah ada, lalu putar
-    // + buka detail. Gagal resolve = toast jujur, tanpa crash.
-    // (Di sini, SETELAH openDetailWithHero dideklarasikan — fun
-    // lokal hanya terlihat setelah titik deklarasinya.)
     val pendingYtmVideoId by app.pendingYtmVideoId.collectAsState()
     LaunchedEffect(pendingYtmVideoId) {
         val videoId = pendingYtmVideoId ?: return@LaunchedEffect
@@ -864,17 +858,11 @@ fun SonaraApp(app: SonaraApplication, crashReport: String?, onCrashHandled: () -
         openDetailWithHero(track)
     }
     LaunchedEffect(heroPhase) {
-        // heroFrom/heroTarget disimpan dalam koordinat JENDELA;
-        // SATU-SATUNYA konversi ke lokal root terjadi di sini
-        // (v1.10.40: konversi ganda = salinan bergeser sejauh
-        // rootOrigin). Jangan tambah toLocal() di situs assignment.
         when (heroPhase) {
             HeroPhase.Opening -> {
                 val from = heroFrom?.let(::toLocal)
                 val target = heroTarget?.let(::toLocal)
                 if (from == null || target == null) {
-                    // Pengaman: rect belum terukur (mis. buka pertama) —
-                    // batalkan hero, tampilkan detail seperti biasa.
                     heroPhase = HeroPhase.Hidden
                     return@LaunchedEffect
                 }
@@ -903,8 +891,6 @@ fun SonaraApp(app: SonaraApplication, crashReport: String?, onCrashHandled: () -
         }
     }
 
-    // Error player → snackbar dengan aksi "Coba lagi" (v1.10.1):
-    // mengetuknya memutar ulang lagu saat ini dengan stream baru.
     LaunchedEffect(playerError) {
         playerError?.let {
             val result = snackbarHostState.showSnackbar(
@@ -921,10 +907,6 @@ fun SonaraApp(app: SonaraApplication, crashReport: String?, onCrashHandled: () -
 
     val showChrome = screen != Screen.NOW_PLAYING && screen != Screen.CRASH
 
-    // v1.10.26: theme switcher — pilihan tema + mode dibaca dari
-    // prefs, dipegang sebagai state di root supaya ganti tema
-    // me-recompose SELURUH pohon tanpa restart. Default = ARUS Light.
-    // (v1.5: dulu SATU-SATUNYA tema ARUS terang — kini 4 tema x 2 mode.)
     var themeSelection by remember {
         mutableStateOf(
             AppThemeSelection(
@@ -938,8 +920,6 @@ fun SonaraApp(app: SonaraApplication, crashReport: String?, onCrashHandled: () -
         state.store.themeMode = sel.mode.storageKey()
         themeSelection = sel
     }
-    // v1.0.7: tema kustom — override aksen + radius, dipegang di root
-    // supaya berlaku ke seluruh pohon; mati = null (token dasar).
     var customTheme by remember {
         mutableStateOf(state.store.customThemeOverride())
     }
@@ -952,21 +932,13 @@ fun SonaraApp(app: SonaraApplication, crashReport: String?, onCrashHandled: () -
             customTheme = override
         }
     }
-    // v1.0.7: halaman Settings yang diminta command palette
-    // ("playback") — dikonsumsi SettingsScreen saat dibuka.
     var pendingSettingsPage by remember { mutableStateOf<String?>(null) }
     SonaraTheme(
         theme = themeSelection.theme,
         mode = themeSelection.mode,
         customOverride = customTheme,
     ) {
-        // Ikon status/nav bar mengikuti luminans tema (terang =
-        // ikon gelap). Layar detail menimpa sementara dengan
-        // SystemBarAppearance(darkBackground = true) miliknya.
         SystemBarAppearance(darkBackground = themeSelection.mode == AppThemeMode.DARK)
-    // WebView embed (1x1 dp, audio saja) — dimiliki Application
-    // (v1.0.2): composition hanya me-host view yang sama; view-nya
-    // bertahan melewati hancur/bangun-ulang activity.
     Box(
         Modifier
             .fillMaxSize()
@@ -980,8 +952,6 @@ fun SonaraApp(app: SonaraApplication, crashReport: String?, onCrashHandled: () -
         if (showCrash && crashReport != null) {
             CrashReportScreen(
                 reportText = crashReport,
-                // Overlay awal crash: Back = tutup overlay (sama
-                // seperti Lanjutkan), bukan keluar app.
                 onBack = {
                     showCrash = false
                     onCrashHandled()
@@ -999,27 +969,13 @@ fun SonaraApp(app: SonaraApplication, crashReport: String?, onCrashHandled: () -
             return@Box
         }
 
-        // v1.6 daya tahan: di layar besar (tablet/foldable), konten
-        // dibatasi 720dp dan dipusatkan — tidak melar selebar layar.
-        // Di HP (< 720dp) tidak ada perubahan sama sekali.
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Box(Modifier.fillMaxSize().widthIn(max = 720.dp)) {
         Scaffold(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             containerColor = MaterialTheme.colorScheme.background,
-            // v1.5 ARUS: tidak ada TopAppBar persisten; di bawah ada
-            // kapsul mini player + kapsul navigasi di zona jempol.
             bottomBar = {
                 if (showChrome) {
-                    // v1.10.18: klaster bawah auto-hide (geser + fade
-                    // ~250ms) saat scroll ke bawah; kembali saat
-                    // scroll ke atas / ganti lagu / pill mengambang
-                    // diketuk. Isi: chip Jam ramping + mini player
-                    // (wave Garis Arus menempel di bibir atas kapsul)
-                    // + nav kapsul. v1.10.29 SLIM (pilihan user dari
-                    // POC; nav 56dp sejak v1.10.30): total tumpukan 130dp — ukuran hidup di
-                    // token tema [BottomCluster], bukan di sini.
-                    // Mini player TETAP LENGKAP (semua kontrol ada).
                     AnimatedVisibility(
                         visible = chromeVisible,
                         enter = slideInVertically(tween(250)) { it } +
@@ -1028,9 +984,6 @@ fun SonaraApp(app: SonaraApplication, crashReport: String?, onCrashHandled: () -
                             fadeOut(tween(250)),
                     ) {
                     Column {
-                        // Chip Jam ramping SATU baris (~30dp): mark
-                        // broadcast + LIVE • KODE • N listening •
-                        // judul. Ketuk → sheet overlay Jam.
                         if (jamUiState.active) {
                             JamStatusChip(
                                 state = state,
@@ -1039,12 +992,6 @@ fun SonaraApp(app: SonaraApplication, crashReport: String?, onCrashHandled: () -
                             Spacer(Modifier.height(BottomCluster.jamChipGap))
                         }
                         if (currentTrack != null) {
-                            // Wave Garis Arus TERINTEGRASI di bibir
-                            // atas kapsul mini player (strip sebagai
-                            // baris tersendiri DIHAPUS): matematika
-                            // wave + warna artwork + sinkron posisi
-                            // PERSIS seperti strip lama, hanya pindah
-                            // tempat; timestamp hanya di layar detail.
                             Column {
                                 ArusWaveProgress(
                                     progress = if (durationMs > 0) {
@@ -1096,15 +1043,6 @@ fun SonaraApp(app: SonaraApplication, crashReport: String?, onCrashHandled: () -
                                 },
                                 onClick = { openDetailWithHero(currentTrack) },
                                 onCoverBounds = { windowRect ->
-                                    // v1.10.40: simpan apa adanya dalam
-                                    // koordinat JENDELA. Konversi ke
-                                    // lokal root hanya SEKALI di
-                                    // LaunchedEffect(heroPhase); dulu
-                                    // toLocal() dipakai di sini DAN di
-                                    // effect (konversi ganda) sehingga
-                                    // salinan hero mendarat bergeser
-                                    // tepat sejauh rootOrigin begitu
-                                    // origin jendela tak nol.
                                     heroFrom = windowRect
                                 },
                             )
@@ -1123,8 +1061,6 @@ fun SonaraApp(app: SonaraApplication, crashReport: String?, onCrashHandled: () -
                 }
             },
         ) { padding ->
-            // Transisi layar — Now Playing masuk dengan slide-up dan
-            // keluar dengan slide-down (overlay detail); layar lain fade.
             AnimatedContent(
                 targetState = screen,
                 transitionSpec = {
@@ -1141,11 +1077,6 @@ fun SonaraApp(app: SonaraApplication, crashReport: String?, onCrashHandled: () -
                 label = "screen",
                 modifier = Modifier.fillMaxSize(),
             ) { target ->
-                // v1.10.6 (CACAT 3): detail full-screen memakai top = 0
-                // supaya latar gelap menutup sampai tepi atas jendela
-                // (di belakang status bar); padding status bar
-                // diterapkan DI DALAM latar gelap oleh detail sendiri.
-                // Layar lain tetap memakai padding Scaffold penuh.
                 val screenPadding = if (target == Screen.NOW_PLAYING) {
                     PaddingValues(bottom = padding.calculateBottomPadding())
                 } else {
@@ -1163,10 +1094,9 @@ fun SonaraApp(app: SonaraApplication, crashReport: String?, onCrashHandled: () -
                                 navigateTo(Screen.SEARCH)
                             },
                             onOpenSettings = { navigateTo(Screen.SETTINGS) },
+                            onOpenStats = { navigateTo(Screen.STATS) },
                             onOpenDetail = { track -> openDetailWithHero(track) },
                             onOpenJam = {
-                                // v1.10.42: SELALU layar Jam penuh
-                                // (status kosong = Start/Join di sana).
                                 navigateTo(Screen.JAM)
                             },
                         )
@@ -1185,9 +1115,6 @@ fun SonaraApp(app: SonaraApplication, crashReport: String?, onCrashHandled: () -
                             state = state,
                             onBack = { handleBackPress() },
                             onOpenSettings = { navigateTo(Screen.SETTINGS) },
-                            // v1.10.16: tap artis "Most played" → Cari
-                            // dengan query artis itu (jalur preset yang
-                            // sama dengan Beranda).
                             onOpenSearch = { query ->
                                 pendingSearchQuery = query
                                 navigateTo(Screen.SEARCH)
@@ -1211,8 +1138,6 @@ fun SonaraApp(app: SonaraApplication, crashReport: String?, onCrashHandled: () -
                             onShowCrash = { navigateTo(Screen.CRASH) },
                             themeSelection = themeSelection,
                             onThemeChange = { applyThemeSelection(it) },
-                            // v1.0.7: tema kustom + halaman awal dari
-                            // command palette (mis. Playback).
                             customTheme = customTheme,
                             onCustomThemeChange = { applyCustomTheme(it) },
                             startPage = pendingSettingsPage,
@@ -1243,13 +1168,6 @@ fun SonaraApp(app: SonaraApplication, crashReport: String?, onCrashHandled: () -
                             heroHidingArtwork = heroPhase == HeroPhase.Opening ||
                                 heroPhase == HeroPhase.Closing,
                             onArtworkBounds = { windowRect ->
-                                // Jangan perbarui target saat morph
-                                // berjalan — overlay mengejar target
-                                // yang bergerak kalau rect ini berubah.
-                                // v1.10.40: simpan koordinat jendela
-                                // apa adanya (lihat onCoverBounds) —
-                                // konversi ke lokal root hanya sekali
-                                // di LaunchedEffect(heroPhase).
                                 if (heroPhase != HeroPhase.Opening) {
                                     heroTarget = windowRect
                                 }
@@ -1291,10 +1209,6 @@ fun SonaraApp(app: SonaraApplication, crashReport: String?, onCrashHandled: () -
                 }
             }
         }
-        // Floating pill Jam (v1.10.18): HANYA saat sesi aktif DAN
-        // chrome tersembunyi — mark broadcast + kode, ~32dp, pojok
-        // kanan bawah. Ketuk → chrome kembali (TIDAK langsung
-        // membuka sheet; ketuk chip yang muncul untuk itu).
         if (!chromeVisible && jamUiState.active && showChrome &&
             !jamSheetOpen
         ) {
@@ -1325,23 +1239,15 @@ fun SonaraApp(app: SonaraApplication, crashReport: String?, onCrashHandled: () -
                 }
             }
         }
-        } // Box 720dp
-        } // Box pemusat
+        } 
+        } 
 
-        // v1.10.18: UI Jam mekar sebagai bottom sheet overlay (~75%
-        // layar + scrim; Back menutup sheet dulu). Isi = JamSessionBody
-        // yang sama dengan layar Jam penuh.
         JamSheetOverlay(
             state = state,
             visible = jamSheetOpen && jamUiState.active,
             onDismiss = { jamSheetOpen = false },
         )
 
-        // ---- Overlay transisi hero (v1.6) ----
-        // Cover "terbang" dari kapsul mini player ke artwork detail
-        // (dan sebaliknya saat menutup), di atas segalanya, dalam
-        // koordinat lokal root. Selama morph, ketukan diblok supaya
-        // tidak ada tombol di bawahnya yang ikut terpencet.
         if (heroPhase == HeroPhase.Opening || heroPhase == HeroPhase.Closing) {
             val fromRect = heroFromRect
             val toRect = heroToRect
@@ -1379,17 +1285,9 @@ fun SonaraApp(app: SonaraApplication, crashReport: String?, onCrashHandled: () -
             }
         }
     }
-    } // SonaraTheme
+    } 
 }
 
-/**
- * Kapsul navigasi persis screenshot — kapsul PUTIH berbayangan;
- * item aktif = pill HITAM berisi ikon + label putih; item nonaktif
- * ikon + label coklat-abu. Label: Beranda / Cari / Koleksi
- * (ikon Koleksi = grid, bukan hati) + Jam (v1.10.42, tab ke-4:
- * mark broadcast Canvas + dot LIVE aksen saat sesi aktif;
- * v1.10.44: tumpukan avatar anggota saat sesi hidup).
- */
 @Composable
 private fun CapsuleNav(
     current: Screen,
@@ -1397,7 +1295,6 @@ private fun CapsuleNav(
     jamActive: Boolean,
     jamMembers: List<JamMember> = emptyList(),
 ) {
-    // SENYAP: tanpa kapsul — tab teks bergaris bawah (prototype).
     if (CurrentTokens.textTabNav) {
         TextTabNav(current = current, onSelect = onSelect, jamActive = jamActive, jamMembers = jamMembers)
         return
@@ -1418,8 +1315,6 @@ private fun CapsuleNav(
             Triple(Screen.HOME, "Home", Icons.Filled.Home to Icons.Outlined.Home),
             Triple(Screen.SEARCH, "Search", Icons.Filled.Search to Icons.Outlined.Search),
             Triple(Screen.LIBRARY, "Library", Icons.Filled.GridView to Icons.Filled.GridView),
-            // Jam: pasangan ikon sentinel — ikon sebenarnya digambar
-            // JamMarkIcon (Canvas, warna token) di bawah.
             Triple(Screen.JAM, "Jam", Icons.Filled.Home to Icons.Filled.Home),
         )
         for ((item, label, icons) in navItems) {
@@ -1428,9 +1323,6 @@ private fun CapsuleNav(
                 onClick = { onSelect(item) },
                 modifier = Modifier.weight(1f),
             ) {
-                // v1.10.44: pembungkus Box supaya tumpukan avatar
-                // anggota bisa menempel di sudut kanan atas item Jam
-                // tanpa menggeser ikon/label.
                 Box(
                     Modifier
                         .fillMaxWidth()
@@ -1446,11 +1338,6 @@ private fun CapsuleNav(
                     ) {
                         JumpIcon(selected = selected) {
                             if (item == Screen.JAM) {
-                                // Mark broadcast + dot LIVE (sesi aktif
-                                // tapi daftar anggota masih kosong) /
-                                // tumpukan avatar (v1.10.44) bila ada
-                                // anggota segar — keduanya tidak tampil
-                                // bersamaan.
                                 Box(Modifier.size(BottomCluster.navIcon)) {
                                     JamMarkIcon(
                                         color = if (selected) OnChrome else InkMuted,
@@ -1488,9 +1375,6 @@ private fun CapsuleNav(
                             color = if (selected) OnChrome else InkMuted,
                         )
                     }
-                    // v1.10.44: tumpukan avatar anggota di sudut kanan
-                    // atas item Jam — hanya saat sesi hidup dan ada
-                    // anggota segar. Bukan tombol (tap = tap item).
                     if (item == Screen.JAM && jamActive && jamMembers.isNotEmpty()) {
                         JamMemberStack(
                             members = jamMembers,
@@ -1507,12 +1391,6 @@ private fun CapsuleNav(
     }
 }
 
-/**
- * Navigasi SENYAP (v1.10.37): tanpa kapsul/bayangan — empat tab teks
- * dengan garis bawah 2dp pada tab aktif + hairline di atas bar,
- * seperti prototype. Tinggi + ukuran label mengikuti token klaster.
- * Tab Jam (v1.10.42) membawa dot LIVE aksen saat sesi aktif.
- */
 @Composable
 private fun TextTabNav(
     current: Screen,
@@ -1565,10 +1443,6 @@ private fun TextTabNav(
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                 color = if (selected) tokens.text else InkMuted,
                             )
-                            // v1.10.44: tumpukan avatar anggota (maks 2,
-                            // ruang tab teks sempit) menggantikan dot
-                            // LIVE bila ada anggota segar; dot tetap
-                            // bila sesi aktif tapi anggota kosong.
                             if (item == Screen.JAM && jamActive && jamMembers.isNotEmpty()) {
                                 Spacer(Modifier.width(5.dp))
                                 JamMemberStack(
@@ -1601,15 +1475,6 @@ private fun TextTabNav(
     }
 }
 
-/**
- * Mini player persis screenshot — kapsul HITAM #1B1813 SLIM v1.10.29
- * setinggi 54dp (dulu 73dp): cover BULAT berputar saat jalan +
- * judul/artis terpotong 1 baris + ikon hati outline + prev +
- * tombol play ORANYE #FF4E24 44dp (segitiga putih) + next.
- * Swipe kiri/kanan = next/previous. Ketuk → detail lagu.
- * (Garis Arus kini strip terpisah di atasnya.)
- * Ukuran hidup di token tema [BottomCluster] — jangan hardcode.
- */
 @Composable
 private fun MiniPlayer(
     track: Track,
@@ -1627,7 +1492,6 @@ private fun MiniPlayer(
 ) {
     var dragX by remember { mutableStateOf(0f) }
     val haptic = rememberHaptic()
-    // Flip 360° cover tiap ganti lagu: putaran Y 600ms.
     var flipCount by remember { mutableStateOf(0) }
     LaunchedEffect(track.id) { flipCount++ }
     val flipRotation by animateFloatAsState(
@@ -1643,8 +1507,6 @@ private fun MiniPlayer(
             .hardShadowDraw(Corners.miniPlayer, CurrentTokens.hardShadowTile)
             .senjaGlow(RoundedCornerShape(Corners.miniPlayer), active = isPlaying)
             .clip(RoundedCornerShape(Corners.miniPlayer))
-            // SENYAP: batang tinta penuh (tanpa kapsul panggung) + teks
-            // warna latar; selebihnya kapsul StageBg + teks putih.
             .background(if (CurrentTokens.flatNoCards) CurrentTokens.text else StageBg)
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(
@@ -1698,7 +1560,6 @@ private fun MiniPlayer(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                // v1.10.19: artis label/kosong → baris kedua dikosongkan.
                 text = displayArtist(track.artist),
                 fontSize = BottomCluster.playerArtistSize,
                 color = (if (CurrentTokens.flatNoCards) CurrentTokens.background else Color.White).copy(alpha = 0.6f),
@@ -1728,15 +1589,6 @@ private fun MiniPlayer(
                 modifier = Modifier.size(BottomCluster.playerControlIcon),
             )
         }
-        // v1.0.1: Box biasa (pola yang sama dengan cakram play
-        // Community Picks — terbukti tampil di HP ini, tema ini).
-        // BouncyBox DILEPAS di sini: satu-satunya pembungkus yang
-        // menaruh clip+background di dalam graphicsLayer scale, dan
-        // tombolnya tidak tergambar sama sekali di screenshot user
-        // (ruang 44dp ada, lingkaran + ikon hilang total) sementara
-        // warna token-nya terbukti benar. Warna cakram dari pasangan
-        // [playDiscPair] (kontras terhadap kapsul gelap di ke-14
-        // varian). Ripple + getar dipertahankan.
         Box(
             Modifier
                 .size(BottomCluster.playerAction)
