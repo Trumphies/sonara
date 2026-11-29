@@ -184,12 +184,6 @@ import java.util.UUID
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 
-/**
- * Photo-picker launcher for a playlist cover (v1.10.41): the system
- * photo picker, images only — no storage permission needed. The
- * picked Uri is handed to [onPicked]; copying it into app-private
- * storage (staging) happens at the call site, off the main thread.
- */
 @Composable
 private fun rememberCoverPickerLauncher(
     onPicked: (Uri) -> Unit,
@@ -206,11 +200,6 @@ private fun rememberCoverPickerLauncher(
     }
 }
 
-/**
- * A playlist's cover file, if one exists on this device. [tick]
- * forces a re-read after a cover is committed/removed (file
- * existence is not observable state). A null id = no cover.
- */
 @Composable
 private fun rememberPlaylistCover(
     context: Context,
@@ -222,20 +211,9 @@ private fun rememberPlaylistCover(
     }
 }
 
-/**
- * Coil cache key for a cover file: path + last-modified, so
- * replacing a cover at the same path never shows a stale cached
- * image (Coil keys File data by path alone).
- */
 private fun coverCacheKey(cover: File?): String? =
     cover?.let { "${it.absolutePath}:${it.lastModified()}" }
 
-/**
- * Cover pick row shared by the create + rename dialogs (v1.10.41):
- * 56dp preview (staged image, existing cover, or placeholder icon),
- * "Choose image" + an optional remove action. Styled with the
- * dialog's MaterialTheme + the sonara helpers (v1.10.40).
- */
 @Composable
 private fun CoverPickRow(
     previewFile: File?,
@@ -294,15 +272,6 @@ private fun CoverPickRow(
     }
 }
 
-/**
- * Daftar antrean — dipakai layar Antrean DAN panel UP NEXT di detail
- * lagu. Baris format screenshot, lagu yang diputar ber-equalizer.
- *
- * Drag-to-reorder (v1.6): tahan baris sampai terangkat (getar),
- * seret ke posisi baru, lepas — urutan baru langsung dipakai
- * pemutar via onMove. Kunci baris = queueUid (stabil saat urutan
- * berubah). Auto-scroll tepi viewport aktif saat drag.
- */
 @Composable
 fun QueueList(
     queue: List<Track>,
@@ -313,15 +282,10 @@ fun QueueList(
     modifier: Modifier = Modifier,
     animateIn: Boolean = false,
     onMove: ((Int, Int) -> Unit)? = null,
-    /** Swipe-hapus (v1.10.16): (indeks, lagu) yang digeser. Null = swipe nonaktif. */
     onSwipeRemove: ((Int, Track) -> Unit)? = null,
-    /** Swipe nonaktif selama sesi Jam (antrean sesi read-only untuk tamu; antrean lokal bukan antrean sesi). */
     swipeToRemoveEnabled: Boolean = true,
-    /** Multi-select (v1.10.21): status milik pemanggil; null = tidak ada seleksi. */
     selectionState: SelectionState? = null,
-    /** Kunci seleksi stabil per baris (default: queueUid). */
     selectionKeyFor: ((Int, Track) -> String)? = null,
-    /** Durasi per videoId (v1.10.31) — diteruskan ke TrackRow. */
     durations: TrackDurations? = null,
 ) {
     if (queue.isEmpty()) {
@@ -358,8 +322,6 @@ fun QueueList(
         itemsIndexed(queue, key = { _, t -> t.queueUid }) { index, track ->
             val isCurrent = index == currentIndex
             val dragging = draggingUid == track.queueUid
-            // v1.10.21: seleksi — tap = toggle saat mode aktif,
-            // drag + swipe nonaktif selama mode aktif.
             val selKey = selectionKeyFor?.invoke(index, track) ?: track.queueUid
             val selecting = selectionState?.modeActive == true
             val isSelected = selectionState?.isSelected(selKey) == true
@@ -373,17 +335,10 @@ fun QueueList(
                         "NOW PLAYING",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        // v1.10.40: aksen teks (dulu colorScheme.primary/
-                        // accentFill — 2,29:1 di GETAR Light).
                         color = BurntOrange,
                         modifier = Modifier.padding(start = 16.dp, top = 8.dp),
                     )
                 }
-                // v1.10.16: swipe-hapus — lagu yang sedang diputar
-                // TIDAK bisa digeser (barisnya tidak merespons swipe);
-                // baris lain digeser ke kiri untuk menghapus + Undo
-                // lewat snackbar di root. Modifier seret-tetap
-                // (long-press reorder) tinggal di dalam konten.
                 val rowModifier = Modifier
                     .graphicsLayer {
                         translationY = if (dragging) dragOffsetY else 0f
@@ -396,14 +351,6 @@ fun QueueList(
                     )
                     .zIndex(if (dragging) 1f else 0f)
                     .pointerInput(track.queueUid, selecting) {
-                        // v1.10.21: seret nonaktif selama mode seleksi
-                        // (kunci pointerInput menyertakan `selecting`
-                        // supaya detector di-restart saat mode berubah).
-                        // v1.10.36: lagu yang sedang diputar DIPIN —
-                        // tidak bisa digeser (konsisten dengan
-                        // pemblokiran swipe-hapus barisnya, v1.10.16);
-                        // memindah lagu lain melewati posisinya tetap
-                        // menggeser currentIndex lewat moveQueue.
                         if (onMove == null || selecting || isCurrent) return@pointerInput
                         detectDragGesturesAfterLongPress(
                             onDragStart = {
@@ -497,7 +444,6 @@ fun QueueList(
 fun QueueScreen(
     state: SonaraState,
     onBack: () -> Unit,
-    /** Undo swipe-hapus (v1.10.16): root menampilkan snackbar Undo. */
     onQueueItemRemoved: (Track, Int) -> Unit = { _, _ -> },
 ) {
     val queue by state.player.queue.collectAsState()
@@ -505,18 +451,16 @@ fun QueueScreen(
     val isPlaying by state.player.isPlaying.collectAsState()
     val shuffle by state.player.shuffle.collectAsState()
     val repeat by state.player.repeat.collectAsState()
-    // v1.10.16: swipe-hapus nonaktif selama sesi Jam aktif — antrean
-    // sesi milik sesi (RTDB), bukan antrean lokal; tamu read-only,
-    // host pun tidak menghapus antrean sesi dari layar ini.
     val jamUiState by state.jam.uiState.collectAsState()
     val swipeEnabled = !jamUiState.active
-    // v1.10.21: multi-select — masuk lewat tombol "Select" (long-press
-    // sudah dipakai drag-to-reorder di daftar ini).
+    val autoplayOn by state.player.autoplayEnabled.collectAsState()
+    val autoplayQueue by state.player.autoplayQueue.collectAsState()
+    val autoplayIndex by state.player.autoplayIndex.collectAsState()
+    val autoplaySeed by state.player.autoplaySeed.collectAsState()
     val context = LocalContext.current
     val selection = rememberSelectionState()
     var bulkSaveTracks by remember { mutableStateOf<List<Track>?>(null) }
     BackHandler(enabled = selection.modeActive) { selection.exitMode() }
-    // Antrean berubah (main baru / tambah / hapus) = seleksi basi.
     LaunchedEffect(queue.map { it.queueUid }) {
         if (selection.modeActive) selection.exitMode()
     }
@@ -526,7 +470,6 @@ fun QueueScreen(
             Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // v1.10.1: tombol Back ARUS bersama (sebelumnya IconButton polos).
             ArusBackButton(onClick = onBack)
             Spacer(Modifier.width(8.dp))
             Text(
@@ -578,6 +521,32 @@ fun QueueScreen(
                 ) { Text("Select") }
             }
         }
+        if (!jamUiState.active) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "Autoplay",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        "Keep playing similar songs when your queue ends.",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = autoplayOn,
+                    onCheckedChange = { state.player.setAutoplayEnabled(it) },
+                )
+            }
+        }
         if (selection.modeActive) {
             SelectionActionBar(
                 count = selection.count,
@@ -604,7 +573,7 @@ fun QueueScreen(
             isPlaying = isPlaying,
             onPlayAt = { state.player.playAt(it) },
             onRemove = { state.player.removeFromQueue(it) },
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.weight(1f),
             onMove = { from, to -> state.player.moveQueue(from, to) },
             onSwipeRemove = { index, track ->
                 state.player.removeFromQueue(index)
@@ -615,6 +584,49 @@ fun QueueScreen(
             selectionKeyFor = { _, t -> t.queueUid },
             durations = state.durations,
         )
+        if (!jamUiState.active && autoplayQueue.isNotEmpty()) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text(
+                    "Up next: Autoplay" +
+                        (autoplaySeed?.let { " — based on ${it.title}" } ?: ""),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                for ((aIndex, aTrack) in autoplayQueue.withIndex().take(3)) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { state.player.playAutoplayAt(aIndex) }
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            aTrack.title,
+                            fontSize = 14.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (aIndex == autoplayIndex) {
+                            Text(
+                                "Playing",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                if (autoplayQueue.size > 3) {
+                    Text(
+                        "+${autoplayQueue.size - 3} more",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
         bulkSaveTracks?.let { tracks ->
             SaveTracksToPlaylistSheet(
                 tracks = tracks,
@@ -631,46 +643,26 @@ fun QueueScreen(
 private sealed interface CollectionView {
     data object Liked : CollectionView
     data object Offline : CollectionView
-    /** Lagu yang tidak disukai (v1.0.3, lokal saja, terbaru dulu). */
     data object Disliked : CollectionView
     data class LocalPlaylist(val playlist: Playlist) : CollectionView
 }
 
-/** Urutan daftar Disliked (v1.0.3): terbaru dulu / judul / artis. */
 private enum class DislikedSort { NEWEST, TITLE, ARTIST }
 
-/**
- * Koleksi persis screenshot ground truth v1.7:
- * headline "Koleksi lu, udah kecampur." + subteks, grid kartu 2×2
- * (Disukai / Download Offline / 2 playlist ASLI user — atau kartu
- * "Buat playlist" yang jujur bila belum ada), lalu "Most played"
- * (hitungan putar NYATA dari v1.10.16) + "Terakhir diputar"
- * (riwayat putar NYATA di perangkat ini) + baris lagu format
- * screenshot. Musik lokal tetap ada di bawah sebagai seksi ringkas.
- * Semua angka = data asli (jumlah lagu, MB download, hitungan putar).
- */
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
 fun LibraryScreen(
     state: SonaraState,
     onBack: () -> Unit,
     onOpenSettings: () -> Unit = {},
-    /** Buka Cari dengan query terisi (dipakai tap artis "Most played"). */
     onOpenSearch: (String?) -> Unit = {},
-    /** Buka halaman acara podcast (v1.0.5, dari seksi acara diikuti). */
     onOpenPodcastShow: ((String, String) -> Unit)? = null,
-    /** Buka halaman statistik (v1.0.6). */
     onOpenStats: () -> Unit = {},
-    /** Auto-hide chrome bawah (v1.10.18, hanya list root). */
     onChromeScroll: ((Int, Int) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val mostPlayedCounts = remember { state.store.playCounts() }
-    // v1.10.16: 5 lagu + 3 artis teratas dari hitungan putar nyata.
-    // Tanpa klaim rentang waktu — hitungan tercatat sejak versi ini
-    // (riwayat lama tidak punya hitungan/timestamp yang bisa
-    // dipakai); daftar kosong = empty state jujur.
     val topTracks = remember(mostPlayedCounts) {
         mostPlayedTracks(mostPlayedCounts, 5)
     }
@@ -679,10 +671,6 @@ fun LibraryScreen(
     }
     var newPlaylistName by remember { mutableStateOf("") }
     var showCreate by remember { mutableStateOf(false) }
-    // v1.10.41: cover playlist (lokal saja). coverTick memaksa baca
-    // ulang keberadaan file cover setelah commit/hapus (file bukan
-    // state observable); staged cover dipegang sampai dialog
-    // dikonfirmasi (commit) atau ditutup (buang).
     var coverTick by remember { mutableIntStateOf(0) }
     var createStagedCover by remember { mutableStateOf<File?>(null) }
     var renameStagedCover by remember { mutableStateOf<File?>(null) }
@@ -709,11 +697,6 @@ fun LibraryScreen(
             }
         }
     }
-    // v1.0.7: status file lokal — DIDEKLARASIKAN SEBELUM scanLocal /
-    // pemilih folder (variabel lokal harus dideklarasi sebelum dipakai).
-    // Grup duplikat + berkas hilang + folder pilihan user + override
-    // tag. localTracks dipertahankan (sumber daftar lain) = track
-    // efektif tiap grup.
     var localTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
     var localScanned by remember { mutableStateOf(false) }
     var localGroups by remember { mutableStateOf<List<LocalTrackGroup>>(emptyList()) }
@@ -727,10 +710,6 @@ fun LibraryScreen(
     var copiesGroup by remember { mutableStateOf<LocalTrackGroup?>(null) }
     var missingInfoTrack by remember { mutableStateOf<Track?>(null) }
     val localFoldersFresh = remember(localFoldersVersion) { state.store.localFolders() }
-    // v1.0.7: scan gabungan — MediaStore + folder SAF pilihan user,
-    // override tag + sumber pilihan + penandaan berkas hilang.
-    // Dipanggil saat Koleksi dibuka, saat Rescan, dan setelah folder /
-    // override / preferensi berubah. Tanpa background watcher.
     fun scanLocal() {
         scope.launch {
             val folders = state.store.localFolders()
@@ -746,8 +725,6 @@ fun LibraryScreen(
             localScanned = true
         }
     }
-    // v1.0.7: pemilih folder musik (SAF) — izin baca persisten,
-    // folder disimpan lokal, lalu scan ulang.
     val launchFolderPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree(),
     ) { uri ->
@@ -769,11 +746,7 @@ fun LibraryScreen(
         }
     }
     var openView by remember { mutableStateOf<CollectionView?>(null) }
-    // v1.0.3: versi daftar tidak disukai — Restore di tampilan
-    // detail menaikkan versi supaya daftar dibaca ulang dari store.
     var dislikedVersion by remember { mutableStateOf(0) }
-    // v1.10.21: multi-select daftar root (Most played / Recently
-    // played / Local music) — satu status, kunci ber-scope per daftar.
     val librarySelection = rememberSelectionState()
     var libraryBulkSave by remember { mutableStateOf<List<Track>?>(null) }
     val libraryJamState by state.jam.uiState.collectAsState()
@@ -781,25 +754,18 @@ fun LibraryScreen(
         librarySelection.exitMode()
     }
     var playlists by remember { mutableStateOf(state.store.playlists()) }
-    // v1.0.6: organisasi Koleksi (pin/folder/tag/auto-download, lokal
-    // saja, tidak disinkron). orgVersion memaksa baca ulang dari store
-    // setiap ada perubahan (prefs bukan state observable).
     var orgVersion by remember { mutableStateOf(0) }
     val org = remember(orgVersion) { state.store.playlistOrg() }
     val orderedPlaylists = remember(playlists, org) {
         LibraryOrgPolicy.applyOrgToPlaylists(playlists, org)
     }
-    // v1.0.7: layout Koleksi dibaca segar dari store (pilihan Settings).
     val libraryLayout = LayoutPolicy.fromStorage(state.store.homeLayout)
     fun saveOrg(updated: LibraryOrg) {
         state.store.savePlaylistOrg(updated)
         orgVersion++
     }
-    // v1.0.6: tugas unduhan (progres/jeda/lanjut) — state flow dari
-    // DownloadManager, dipakai tampilan Offline.
     val downloadTasks by DownloadManager.tasks.collectAsState()
     LaunchedEffect(Unit) { DownloadManager.ensureLoaded(context) }
-    // v1.0.6: filter tag + dialog folder di daftar root.
     var selectedTags by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showNewFolder by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
@@ -808,8 +774,6 @@ fun LibraryScreen(
     var folderDeleteTarget by remember { mutableStateOf<PlaylistFolder?>(null) }
     val likedTracks = remember { state.store.likedTracks() }
     val recentTracks = remember { state.store.recentTracks() }
-    // v1.0.5: acara podcast yang diikuti (lokal saja) — dibaca ulang
-    // tiap follow/unfollow lewat podcastFollowVersion.
     val followedShows = remember(state.podcastFollowVersion) {
         state.store.followedShows()
     }
@@ -817,17 +781,11 @@ fun LibraryScreen(
     val downloads = remember { Downloads(context, state.store.audioQuality) }
     var downloadedTracks by remember { mutableStateOf(downloads.listTracks()) }
     var downloadBytes by remember { mutableStateOf(downloads.totalBytes()) }
-    // Snapshot track dari cloud (playlist perangkat lain) — supaya
-    // lagu-lagunya tampil + bisa diputar walau belum dikenal lokal.
     val knownTracks = remember { state.store.knownTracks() }
 
     fun refresh() {
         playlists = state.store.playlists()
-        // v1.10.41: buang file cover yang playlist-nya sudah tidak ada
-        // (mis. terhapus lewat sinkron cloud) — cover milik playlist
-        // yang masih hidup tidak pernah disentuh.
         prunePlaylistCovers(context, playlists.map { it.id })
-        // v1.0.6: buang state org milik playlist yang sudah tidak ada.
         state.store.prunePlaylistOrg(playlists.map { it.id })
         orgVersion++
         downloadedTracks = downloads.listTracks()
@@ -838,10 +796,6 @@ fun LibraryScreen(
         scanLocal()
     }
 
-    // ---- Tampilan detail satu koleksi (kartu diketik) ----
-    // v1.10.1: Back sistem dari tampilan detail menutup tampilan
-    // dulu, bukan keluar dari Koleksi. v1.10.21: Back saat mode
-    // seleksi aktif keluar dari mode dulu.
     val detailSelection = remember(openView) { SelectionState() }
     var detailBulkSave by remember { mutableStateOf<List<Track>?>(null) }
     var showRename by remember { mutableStateOf(false) }
@@ -854,23 +808,14 @@ fun LibraryScreen(
     }
     val view = openView
     if (view != null) {
-        // v1.0.3: daftar tidak disukai dibaca segar dari store tiap
-        // versi berubah (Restore) — tanpa remember basi.
         val dislikedFresh = remember(dislikedVersion) { state.store.dislikedTracks() }
-        // v1.0.3: cari + urut tampilan Disliked (reset tiap ganti view).
         var dislikedQuery by remember(view) { mutableStateOf("") }
         var dislikedSort by remember(view) { mutableStateOf(DislikedSort.NEWEST) }
         val playlistView = view as? CollectionView.LocalPlaylist
-        // Playlist segar dari store (snapshot openView bisa basi
-        // setelah rename/reorder) — sumber kebenaran urutan + nama.
         val livePlaylist = playlistView?.let { pv ->
             playlists.find { it.id == pv.playlist.id }
         } ?: playlistView?.playlist
-        // v1.10.41: cover playlist ini (lokal saja; null = tanpa cover
-        // atau bukan tampilan playlist — Liked/Offline tidak punya).
         val detailCover = rememberPlaylistCover(context, livePlaylist?.id, coverTick)
-        // v1.0.6: cari + urut + dialog organize khusus tampilan
-        // playlist (reset tiap ganti view).
         var playlistQuery by remember(view) { mutableStateOf("") }
         var playlistSort by remember(view) { mutableStateOf(PlaylistDetailSort.DATE_ADDED) }
         var showOrganize by remember(view) { mutableStateOf(false) }
@@ -883,8 +828,6 @@ fun LibraryScreen(
             }
             CollectionView.Offline -> Triple("Offline downloads", downloadedTracks, true)
             CollectionView.Disliked -> {
-                // Terbaru dulu = urutan simpan store (setDislikedTrack
-                // menaruh yang baru di depan).
                 val merged = mergeTracks(dislikedFresh).map { it.first }
                 Triple("Disliked songs", merged, false)
             }
@@ -895,12 +838,6 @@ fun LibraryScreen(
                 Triple(livePlaylist?.name ?: view.playlist.name, resolved, false)
             }
         }
-        // Entri tampil: (indeks di trackIds, track, kunci kemunculan).
-        // Kunci kemunculan stabil saat reorder (kemunculan ke-k dari
-        // satu id tetap ke-k) dan unik walau lagu yang sama ada dua
-        // kali (playlist memang mengizinkannya — v1.10.19).
-        // v1.0.3: tampilan Disliked memakai daftar yang sudah
-        // disaring/diurut (cari + urut); tampilan lain tidak berubah.
         val shownTracks = if (view is CollectionView.Disliked) {
             val q = dislikedQuery.trim().lowercase()
             val filtered = if (q.isBlank()) {
@@ -929,9 +866,6 @@ fun LibraryScreen(
             val displayKeys = occurrenceKeys(shownTracks.map { it.id })
             shownTracks.mapIndexed { idx, track -> Triple(idx, track, displayKeys[idx]) }
         }
-        // v1.0.6: entri tampil playlist = saring + urut. Lagu yang sama
-        // boleh muncul dua kali — penyambungan kembali memakai antrean
-        // kemunculan per id supaya kunci + indeks aslinya tepat.
         val playCountMap = remember(mostPlayedCounts) {
             mostPlayedCounts.associate { it.track.id to it.count }
         }
@@ -949,9 +883,6 @@ fun LibraryScreen(
             detailEntries
         }
         val shownDetailEntries = if (playlistView != null) playlistShownEntries else detailEntries
-        // Drag-reorder hanya aman saat urutan tampil = urutan simpan
-        // (tanpa cari/urut): kalau tidak, indeks tampil tidak memetakan
-        // ke indeks trackIds dan move akan salah sasaran.
         val reorderEnabled = playlistView != null && playlistQuery.isBlank() &&
             playlistSort == PlaylistDetailSort.DATE_ADDED
         val isEmptyView = if (playlistView != null) {
@@ -967,8 +898,6 @@ fun LibraryScreen(
         LaunchedEffect(view, shownTracks.map { it.id }) {
             if (detailSelection.modeActive) detailSelection.exitMode()
         }
-        // Referensi segar untuk gesture drag yang sedang berjalan
-        // (closure pointerInput tidak di-restart tiap recomposition).
         val latestEntries by rememberUpdatedState(detailEntries)
         val latestLivePlaylist by rememberUpdatedState(livePlaylist)
         val applyPlaylistMove: (Int, Int) -> Unit = { fromDisplay, toDisplay ->
@@ -988,7 +917,6 @@ fun LibraryScreen(
                 }
             }
         }
-        // Status drag (hanya playlist; mirror pola QueueList).
         val haptic = rememberHaptic()
         val detailListState = rememberLazyListState()
         var draggingKey by remember(view) { mutableStateOf<String?>(null) }
@@ -1014,14 +942,11 @@ fun LibraryScreen(
                 Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // v1.10.1: tombol Back ARUS bersama.
                 ArusBackButton(onClick = {
                     if (detailSelection.modeActive) detailSelection.exitMode()
                     else openView = null
                 })
                 Spacer(Modifier.width(8.dp))
-                // v1.10.41: cover playlist di header detail (hanya
-                // playlist buatan user yang punya cover).
                 if (playlistView != null && detailCover != null) {
                     AsyncImage(
                         model = ImageRequest.Builder(context)
@@ -1062,7 +987,6 @@ fun LibraryScreen(
                     IconButton(onClick = {
                         renameText = livePlaylist?.name ?: title
                         renameProblem = null
-                        // v1.10.41: edit cover mulai bersih tiap buka.
                         renameStagedCover = null
                         renameRemoveCover = false
                         showRename = true
@@ -1104,8 +1028,6 @@ fun LibraryScreen(
                     onExit = { detailSelection.exitMode() },
                 )
             }
-            // v1.0.3: cari + urut khusus tampilan Disliked — di atas
-            // daftar, di bawah header; tampilan lain tidak berubah.
             if (view is CollectionView.Disliked) {
                 ArusSearchField(
                     value = dislikedQuery,
@@ -1215,10 +1137,6 @@ fun LibraryScreen(
                 Spacer(Modifier.height(8.dp))
             }
             LazyColumn(Modifier.fillMaxSize(), state = detailListState) {
-                // v1.0.6: unduhan aktif di tampilan Offline — progres,
-                // jeda/lanjut, coba lagi, hapus. Drag-reorder hanya
-                // aktif di tampilan playlist, jadi item tambahan ini
-                // tidak menggeser indeks drag playlist.
                 if (isOffline) {
                     val activeTasks = downloadTasks.filter {
                         it.state != DownloadTaskState.COMPLETED
@@ -1252,11 +1170,6 @@ fun LibraryScreen(
                             )
                             .zIndex(if (dragging) 1f else 0f)
                             .pointerInput(entryKey, selecting, reorderEnabled) {
-                                // Long-press = drag-reorder (playlist
-                                // saja); nonaktif selama mode seleksi
-                                // dan saat daftar sedang dicari/diurut
-                                // (v1.0.6) — indeks tampil tidak memetakan
-                                // ke indeks simpan dalam kondisi itu.
                                 if (playlistView == null || selecting || !reorderEnabled) return@pointerInput
                                 detectDragGesturesAfterLongPress(
                                     onDragStart = {
@@ -1324,9 +1237,6 @@ fun LibraryScreen(
                                     TextButton(onClick = {
                                         track.youtubeVideoId?.let {
                                             downloads.delete(it)
-                                            // v1.0.6: lupakan juga catatan
-                                            // tugasnya supaya tidak tampil
-                                            // sebagai unduhan aktif.
                                             DownloadManager.forget(context, it)
                                             refresh()
                                             showToast(context, "Download deleted")
@@ -1334,9 +1244,6 @@ fun LibraryScreen(
                                     }, colors = sonaraTextButtonColors()) { Text("Delete", fontSize = 13.sp) }
                                 }
                             } else if (view is CollectionView.Disliked && !selecting) {
-                                // v1.0.3: Restore — batal tidak suka:
-                                // lagu keluar dari daftar ini + tidak
-                                // lagi dilewati saat antrean maju.
                                 {
                                     TextButton(onClick = {
                                         state.store.setDislikedTrack(track, false)
@@ -1356,7 +1263,6 @@ fun LibraryScreen(
         }
         if (showRename && livePlaylist != null) {
             val pl = livePlaylist
-            // Cover saat ini (untuk preview dialog rename).
             val renameCurrentCover = rememberPlaylistCover(context, pl.id, coverTick)
             AlertDialog(
                 onDismissRequest = {
@@ -1392,7 +1298,6 @@ fun LibraryScreen(
                                 color = MaterialTheme.colorScheme.error,
                             )
                         }
-                        // v1.10.41: ganti/hapus cover (lokal saja).
                         Spacer(Modifier.height(16.dp))
                         CoverPickRow(
                             previewFile = if (renameRemoveCover) {
@@ -1433,9 +1338,6 @@ fun LibraryScreen(
                         state.store.savePlaylists(updatedList)
                         playlists = updatedList
                         openView = CollectionView.LocalPlaylist(updated)
-                        // v1.10.41: terapkan perubahan cover (id tidak
-                        // berubah saat rename, jadi cover lama tetap
-                        // kecuali diganti/dihapus eksplisit di sini).
                         val staged = renameStagedCover
                         val remove = renameRemoveCover
                         renameStagedCover = null
@@ -1482,10 +1384,7 @@ fun LibraryScreen(
                     Button(onClick = {
                         val updatedList = deletePlaylistFrom(playlists, pl.id)
                         state.store.savePlaylists(updatedList)
-                        // v1.10.41: cover ikut terhapus bersama playlist.
                         deletePlaylistCover(context, pl.id)
-                        // v1.0.6: state org (pin/folder/tag/auto-download)
-                        // ikut dibersihkan supaya tidak menggantung.
                         state.store.prunePlaylistOrg(updatedList.map { it.id })
                         orgVersion++
                         playlists = updatedList
@@ -1502,9 +1401,6 @@ fun LibraryScreen(
                 },
             )
         }
-        // v1.0.6: dialog organize — pin, folder, tag, auto-download.
-        // Semua state lokal saja (tidak disinkron); perubahan disimpan
-        // langsung lewat saveOrg.
         if (showOrganize && livePlaylist != null) {
             val pl = livePlaylist
             val pinned = LibraryOrgPolicy.isPinned(org, pl.id)
@@ -1670,13 +1566,10 @@ fun LibraryScreen(
 
     val allLikedCount = mergeTracks(likedTracks).size
     val offlineMb = (downloadBytes + 500_000L) / 1_000_000L
-    // Kunci kemunculan daftar root — dihitung sekali per daftar
-    // (bukan per baris) untuk seleksi multi-lagu.
     val mostPlayedKeys = remember(topTracks) { occurrenceKeys(topTracks.map { it.track.id }) }
     val recentKeys = remember(recentTracks) { occurrenceKeys(recentTracks.map { it.id }) }
     val localKeys = remember(localTracks) { occurrenceKeys(localTracks.map { it.id }) }
 
-    // v1.10.21: daftar root berubah = seleksi basi.
     LaunchedEffect(
         topTracks.map { it.track.id },
         recentTracks.map { it.id },
@@ -1684,8 +1577,6 @@ fun LibraryScreen(
     ) {
         if (librarySelection.modeActive) librarySelection.exitMode()
     }
-    // v1.10.18: observer scroll hanya untuk list root (tampilan
-    // detail koleksi memakai LazyColumn sendiri — chrome tetap).
     val libraryListState = rememberLazyListState()
     if (onChromeScroll != null && openView == null) {
         ChromeScrollEffect(
@@ -1697,7 +1588,6 @@ fun LibraryScreen(
     LazyColumn(
         Modifier.fillMaxSize(),
         state = libraryListState,
-        // v1.10.7: ruang napas bawah pengaman (lihat HomeScreen).
         contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 8.dp),
     ) {
         stickyHeader {
@@ -1726,7 +1616,6 @@ fun LibraryScreen(
                 )
             }
         }
-        // v1.10.1: tombol Back di kiri atas Koleksi.
         item {
             Row(
                 Modifier
@@ -1737,10 +1626,6 @@ fun LibraryScreen(
                 ArusBackButton(onClick = onBack)
             }
         }
-        // v1.10.6: kartu akun & sinkron DIHAPUS dari Library (dan
-        // semua page) — sinkron otomatis; Sign out / Delete cloud
-        // data pindah ke Settings sebagai baris biasa.
-        // ---- Grid kartu 2×2 ----
         item {
             Column(Modifier.padding(horizontal = ContentMargin)) {
                 Row(Modifier.fillMaxWidth()) {
@@ -1757,7 +1642,6 @@ fun LibraryScreen(
                             tint = Color.White,
                             modifier = Modifier.size(26.dp),
                         )
-                        // Lingkaran hias lebih terang di kanan atas.
                         Box(
                             Modifier
                                 .align(Alignment.TopEnd)
@@ -1781,7 +1665,6 @@ fun LibraryScreen(
                             tint = Color.White,
                             modifier = Modifier.size(26.dp),
                         )
-                        // Pita bawah lebih gelap.
                         Box(
                             Modifier
                                 .align(Alignment.BottomCenter)
@@ -1793,12 +1676,8 @@ fun LibraryScreen(
                 }
                 Spacer(Modifier.height(12.dp))
                 Row(Modifier.fillMaxWidth()) {
-                    // Slot playlist 1 & 2: playlist ASLI user (lokal).
-                    // Slot kosong = kartu "Buat playlist". Urutan ikut
-                    // pin (v1.0.6): yang di-pin tampil dulu.
                     val pool: List<Pair<String, String>> =
                         orderedPlaylists.map { it.name to "Playlist · ${it.trackIds.size} songs" }
-                    // v1.10.41: cover kedua slot playlist (null = tanpa cover).
                     val slotCover0 = rememberPlaylistCover(context, orderedPlaylists.getOrNull(0)?.id, coverTick)
                     val slotCover1 = rememberPlaylistCover(context, orderedPlaylists.getOrNull(1)?.id, coverTick)
                     val slotCovers = listOf(slotCover0, slotCover1)
@@ -1821,7 +1700,6 @@ fun LibraryScreen(
                                 if (gold) {
                                     SunDecoration()
                                 } else {
-                                    // Garis diagonal.
                                     Box(
                                         Modifier
                                             .align(Alignment.CenterEnd)
@@ -1857,9 +1735,6 @@ fun LibraryScreen(
                 }
             }
         }
-        // v1.0.3: baris "Disliked songs" di bawah grid 2×2 —
-        // lagu yang tidak disukai (lokal saja, terbaru dulu);
-        // jumlah dibaca segar dari store tiap komposisi.
         item {
             val dislikedCount = state.store.dislikedTracks().size
             Row(
@@ -1912,8 +1787,6 @@ fun LibraryScreen(
                 )
             }
         }
-        // v1.0.6: baris "Your stats" — halaman statistik dari data
-        // lokal nyata (hitungan putar, riwayat, lagu disukai).
         item {
             Row(
                 Modifier
@@ -1965,10 +1838,6 @@ fun LibraryScreen(
                 )
             }
         }
-        // v1.0.6: seksi "Your playlists" — semua playlist (grid di atas
-        // hanya menampung dua slot): pin dulu, lalu folder, lalu sisanya.
-        // Filter tag multi-pilih (AND); label grup hanya muncul bila ada
-        // pin/folder supaya tampilan tetap bersih bila belum ada org.
         item {
             val usedTags = LibraryOrgPolicy.allTagsUsed(org)
             val visiblePlaylists = LibraryOrgPolicy.filterPlaylistsByTags(
@@ -2115,9 +1984,6 @@ fun LibraryScreen(
                 }
             }
         }
-        // ---- Most played (hitungan putar nyata, v1.10.16) ----
-        // Di atas seksi riwayat, seperti diminta: lagu + artis yang
-        // benar-benar paling sering diputar di perangkat ini.
         item {
             Text(
                 displayCased("Most played", CurrentTokens),
@@ -2142,10 +2008,6 @@ fun LibraryScreen(
                 )
             }
         }
-        // v1.10.23: kunci ber-prefix seksi — keempat blok berbagi SATU
-        // LazyColumn; id#index tanpa prefix bertabrakan bila lagu yang
-        // sama ada di Most played dan Recently played pada indeks lokal
-        // yang sama (crash 10.22: "ytm:xTvyyoF_LZY#1").
         itemsIndexed(topTracks, key = { i, pc -> "mostplayed:" + pc.track.id + "#" + i }) { index, pc ->
             val topKey = selectionKey("mostplayed", mostPlayedKeys[index])
             TrackRow(
@@ -2203,7 +2065,6 @@ fun LibraryScreen(
                 }
             }
         }
-        // ---- Terakhir diputar (riwayat nyata) ----
         item {
             SectionHeader(
                 title = "Recently played",
@@ -2238,9 +2099,6 @@ fun LibraryScreen(
                 selected = librarySelection.isSelected(recentKey),
             )
         }
-        // ---- Acara podcast yang diikuti (v1.0.5, lokal saja) ----
-        // Ketuk baris = buka halaman acara; unfollow dari halaman itu.
-        // Kosong = seksi disembunyikan, tanpa konten palsu.
         if (followedShows.isNotEmpty()) {
             item {
                 SectionHeader(
@@ -2275,9 +2133,6 @@ fun LibraryScreen(
                 )
             }
         }
-        // ---- Musik lokal: folder + duplikat + berkas hilang (v1.0.7) ----
-        // Scan ulang tiap Koleksi dibuka (LaunchedEffect) + tombol
-        // Rescan; tanpa background watcher.
         item {
             Column {
                 Text(
@@ -2467,7 +2322,6 @@ fun LibraryScreen(
             }
         }
         item {
-            // Akses Pengaturan tetap ada dari Koleksi.
             SecondaryButton(
                 text = "Settings",
                 onClick = onOpenSettings,
@@ -2490,7 +2344,6 @@ fun LibraryScreen(
         )
     }
 
-    // ---- Dialog file lokal (v1.0.7): edit tag / pilih salinan / berkas hilang ----
     tagEditTrack?.let { editTrack ->
         AlertDialog(
             onDismissRequest = { tagEditTrack = null },
@@ -2676,7 +2529,6 @@ fun LibraryScreen(
                         modifier = Modifier.fillMaxWidth(),
                         colors = sonaraTextFieldColors(),
                     )
-                    // v1.10.41: cover dari galeri (opsional, lokal saja).
                     Spacer(Modifier.height(16.dp))
                     CoverPickRow(
                         previewFile = createStagedCover,
@@ -2731,9 +2583,6 @@ fun LibraryScreen(
         )
     }
 
-    // v1.0.6: dialog folder — buat / ganti nama / hapus. Hapus folder
-    // TIDAK menghapus playlist di dalamnya (playlist kembali ke daftar
-    // tanpa folder).
     if (showNewFolder) {
         AlertDialog(
             onDismissRequest = { showNewFolder = false; newFolderName = "" },
@@ -2830,7 +2679,6 @@ fun LibraryScreen(
     }
 }
 
-/** Lagu terpilih di tiga daftar root Koleksi, urutan daftar dijaga. */
 private fun librarySelectedTracks(
     selection: SelectionState,
     topTracks: List<PlayCount>,
@@ -2853,7 +2701,6 @@ private fun librarySelectedTracks(
     return out
 }
 
-/** Satu kartu grid Koleksi — 1:1 (v1.10.40), radius 24dp, judul + meta putih. */
 @Composable
 private fun CollectionCard(
     title: String,
@@ -2863,44 +2710,18 @@ private fun CollectionCard(
     modifier: Modifier = Modifier,
     titleColor: Color = Color.White,
     metaColor: Color = Color.White.copy(alpha = 0.8f),
-    /**
-     * Scrim bawah (v1.10.34): true untuk kartu bertitel putih di
-     * atas warna tetap; false untuk kartu bertitel token-tema
-     * ("Create playlist" — teks gelap di atas SegmentBg, scrim
-     * justru merusaknya).
-     */
     darkenBottom: Boolean = true,
-    /**
-     * Cover foto buatan user (v1.10.41, hanya playlist buatan user):
-     * menggantikan warna latar + dekorasi; scrim + judul/meta putih
-     * tetap di atasnya. [coverKey] = kunci cache Coil berversi
-     * (path + lastModified) supaya cover yang diganti tidak
-     * menampilkan gambar basi dari cache.
-     */
     coverFile: File? = null,
     coverKey: String? = null,
     decoration: @Composable BoxScope.() -> Unit = {},
 ) {
-    // SENYAP: judul/meta warna teks tema (kartu transparan — warna
-    // putih bawaan tidak terbaca di atas latar terang). Pengecualian
-    // v1.10.41: kartu ber-cover foto selalu tampil sebagai kartu foto
-    // (scrim + teks putih) di semua tema, termasuk SENYAP — konten
-    // user menang atas treatment datar.
     val hasCover = coverFile != null
     val flatCard = CurrentTokens.flatNoCards && !hasCover
     Box(
         modifier
-            // v1.10.40: 1:1 — lebar kolom grid menentukan tinggi
-            // (dulu height 136dp tetap: kartu lebih lebar dari
-            // tinggi). Scrim + dekorasi kini FULL-BLEED: padding
-            // pindah ke kolom teks, supaya scrim gradien tidak lagi
-            // terkurung di dalam padding dan tampak seperti pita
-            // persegi yang melayang (screenshot HP user, BLOK Light).
             .aspectRatio(1f)
             .hardShadowDraw(Corners.card, CurrentTokens.hardShadowTile)
             .clip(RoundedCornerShape(Corners.card))
-            // SENYAP: tanpa isi kartu — transparan + hairline, judul/meta
-            // warna teks tema; darkenBottom dimatikan (tidak ada scrim).
             .background(if (flatCard) Color.Transparent else background)
             .then(
                 if (flatCard) {
@@ -2924,15 +2745,6 @@ private fun CollectionCard(
                 modifier = Modifier.matchParentSize(),
             )
         }
-        // v1.10.34: scrim bawah di belakang judul/meta putih — tanpa
-        // ini judul di atas kartu emas 1.83:1 dan di atas Pop 3.30:1;
-        // dengan scrim 0.55 semua latar kartu >= 7.34:1. Hue kartu
-        // tidak berubah; dekorasi tetap di atas scrim. Dilewati bila
-        // darkenBottom=false (kartu bertitel token-tema) atau SENYAP
-        // (judul sudah warna teks tema, tanpa latar). Di atas foto
-        // cover scrim SELALU dipakai (judul putih harus terbaca).
-        // v1.10.40: fillMaxSize di sini = batas kartu sebenarnya
-        // (padding sudah pindah ke kolom teks di bawah).
         if (darkenBottom && (!CurrentTokens.flatNoCards || hasCover)) {
             Box(
                 Modifier
@@ -2947,8 +2759,6 @@ private fun CollectionCard(
                     ),
             )
         }
-        // Dekorasi (matahari/garis) hanya untuk kartu tanpa foto —
-        // di atas foto user dekorasi menumpuk dan mengotori gambar.
         if (!hasCover) {
             decoration()
         }
@@ -2980,7 +2790,6 @@ private fun CollectionCard(
     }
 }
 
-/** Hiasan matahari kecil (kartu playlist gold) — digambar, bukan emoji. */
 @Composable
 private fun BoxScope.SunDecoration() {
     Canvas(
@@ -3002,10 +2811,6 @@ private fun BoxScope.SunDecoration() {
         }
         drawCircle(color = Color.White, radius = r, center = c)
     }
-    // Lingkaran hias lebih terang di kanan atas (v1.10.40: dulu di
-    // kiri bawah, menumpuk di belakang judul putih — kontras judul
-    // jatuh di atas lingkarannya; kini sejajar kartu Liked, zona
-    // judul/meta bersih).
     Box(
         Modifier
             .align(Alignment.TopEnd)
@@ -3016,7 +2821,6 @@ private fun BoxScope.SunDecoration() {
     )
 }
 
-/** Label grup kecil di atas daftar playlist terorganisir (v1.0.6). */
 @Composable
 private fun OrgGroupLabel(text: String) {
     Text(
@@ -3028,11 +2832,6 @@ private fun OrgGroupLabel(text: String) {
     )
 }
 
-/**
- * Baris playlist di seksi "Your playlists" (v1.0.6): thumb cover 48dp
- * (atau ikon folder bila tanpa cover), nama + jumlah lagu + tag,
- * tombol pin. Tap baris membuka detail playlist.
- */
 @Composable
 private fun PlaylistOrgRow(
     playlist: Playlist,
@@ -3040,7 +2839,6 @@ private fun PlaylistOrgRow(
     coverTick: Int,
     onOpen: () -> Unit,
     onTogglePin: () -> Unit,
-    /** v1.0.7: varian rapat — cover lebih kecil, padding lebih ketat. */
     compact: Boolean = false,
 ) {
     val context = LocalContext.current
@@ -3114,11 +2912,6 @@ private fun PlaylistOrgRow(
     }
 }
 
-/**
- * Entri-entri satu grup seksi "Your playlists" (v1.0.7): EDITORIAL =
- * baris PlaylistOrgRow; COMPACT = baris rapat; GRID = ubin 2 kolom.
- * Pin/folder/tag tetap bekerja di semua layout.
- */
 @Composable
 private fun PlaylistOrgEntries(
     playlists: List<Playlist>,
@@ -3161,7 +2954,6 @@ private fun PlaylistOrgEntries(
     }
 }
 
-/** Satu ubin grid Koleksi (v1.0.7): cover + nama + jumlah lagu + pin. */
 @Composable
 private fun PlaylistGridTile(
     playlist: Playlist,
@@ -3235,7 +3027,6 @@ private fun PlaylistGridTile(
     }
 }
 
-/** Chip tag — terpilih = ChromeBg, tidak = PaperSurface (v1.0.6). */
 @Composable
 private fun TagChip(
     label: String,
@@ -3265,7 +3056,6 @@ private fun TagChip(
     }
 }
 
-/** Baris pilihan folder di dialog organize (v1.0.6). */
 @Composable
 private fun OrganizeFolderRow(
     label: String,
@@ -3305,12 +3095,6 @@ private fun OrganizeFolderRow(
     }
 }
 
-/**
- * Seksi unduhan aktif di tampilan Offline (v1.0.6): progres per
- * unduhan + jeda/lanjut/coba lagi/hapus. Judul + artis dibaca dari
- * catatan tugas (metadata saat mulai); bila metadata kosong,
- * tampilkan id video.
- */
 @Composable
 private fun ActiveDownloadsSection(
     tasks: List<DownloadTasks.DownloadTask>,

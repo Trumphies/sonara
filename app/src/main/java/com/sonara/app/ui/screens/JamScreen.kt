@@ -86,9 +86,12 @@ import coil.compose.AsyncImage
 import com.sonara.app.data.FLOATING_REACTION_LIFETIME_MS
 import com.sonara.app.data.FloatingReaction
 import com.sonara.app.data.JAM_REACTION_IDS
+import com.sonara.app.data.floatingBurstOffsetDp
 import com.sonara.app.data.floatingDriftDp
+import com.sonara.app.data.floatingPopScale
 import com.sonara.app.data.floatingRotationDeg
 import com.sonara.app.data.floatingStartFraction
+import com.sonara.app.data.floatingWobbleDeg
 import com.sonara.app.data.spawnFloatingReactions
 import com.sonara.app.data.JamConnection
 import com.sonara.app.data.JamMember
@@ -131,34 +134,17 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-/**
- * Layar Jam full-screen (v1.10.42, layout + perilaku Pulse):
- * SATU permukaan sesi yang sama dengan isi sheet overlay Jam
- * ([JamSessionBody] dipakai keduanya) — dibuka dari tab Jam,
- * mark Jam di header, dan (sebagai sheet) dari chip ramping.
- * Urutan isi dari atas (Pulse): judul + badge, orbit, kotak kode,
- * toggle kontrol bersama, reaksi, Now playing, antrean + vote,
- * tambah lagu, chat, Share/End. Tema, klaster bawah, detail,
- * lirik, komentar, feed, dan sinkron TIDAK berubah.
- *
- * Lagu + artwork = data YTM NYATA (bukan lagu/cover karangan
- * Pulse); anggota orbit = anggota sesi NYATA (tanpa member palsu).
- */
 @Composable
 fun JamScreen(
     state: SonaraState,
     onBack: () -> Unit,
     onOpenDetail: (Track) -> Unit,
-    /** Kode dari deep link Jam yang diketuk; null = dibuka biasa. */
     initialJoinCode: String? = null,
-    /** Dipanggil sekali saat kode deep link mulai ditangani. */
     onInitialJoinCodeConsumed: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val jamState by state.jam.uiState.collectAsState()
     val reducedMotion = rememberReducedMotion()
-    // Floaters overlay (v1.10.43): direset tiap sesi baru; spawn dari
-    // callback reaksi segar di JamSessionBody (dedupe di kebijakan murni).
     var floaters by remember(jamState.code) { mutableStateOf<List<FloatingReaction>>(emptyList()) }
     Column(modifier.fillMaxSize()) {
         Row(
@@ -211,14 +197,6 @@ fun JamScreen(
     }
 }
 
-/**
- * Mark broadcast Jam (logo) yang digambar Canvas — titik + dua busur
- * kiri/kanan — supaya warnanya selalu token tema (tidak seperti
- * drawable paten yang membalik di varian gelap/terang). Dipakai
- * tab Jam di navigasi (terpilih = [OnChrome], tidak = [InkMuted],
- * dot LIVE aksen terpisah). Bentuk mengikuti mark logo 10.18
- * (dot + busur ±50°), diskalakan ke ukuran ikon.
- */
 @Composable
 fun JamMarkIcon(
     color: Color,
@@ -254,14 +232,11 @@ fun JamMarkIcon(
     }
 }
 
-/** Avatar anggota orbit: foto profil bila ada, kalau tidak cakram inisial hue-dari-uid. */
-/** v1.10.44: internal (bukan private) — dipakai ulang tumpukan avatar Jam (JamUi.kt). */
 @Composable
 internal fun JamMemberAvatar(
     member: JamMember,
     size: Dp,
     modifier: Modifier = Modifier,
-    // v1.10.44: cincin pemisah opsional (tumpukan avatar) — null = tanpa cincin (orbit).
     ringColor: Color? = null,
 ) {
     val hue = avatarHueFor(member.uid)
@@ -290,12 +265,6 @@ internal fun JamMemberAvatar(
     }
 }
 
-/**
- * Orbit sesi (Pulse): artwork lagu berjalan di tengah (bundar),
- * cincin denyut aksen, avatar anggota melingkar dengan label nama.
- * Statis saat reduced-motion (cincin tunggal, tanpa denyut).
- * Maks 8 avatar di orbit; sisanya jadi chip "+N".
- */
 @Composable
 fun JamOrbit(
     members: List<JamMember>,
@@ -330,7 +299,6 @@ fun JamOrbit(
             .height(orbitSize),
         contentAlignment = Alignment.Center,
     ) {
-        // Cincin denyut (Pulse .rg): dua cincin mengembang + memudar.
         for ((p, _) in listOf(p1 to 0f, pulse2 to 0f)) {
             val scale = 0.8f + p * 1.2f
             val alpha = (1f - p) * 0.7f
@@ -341,7 +309,6 @@ fun JamOrbit(
                     .border(2.dp, tokens.accent.copy(alpha = alpha), CircleShape),
             )
         }
-        // Artwork tengah (NYATA — dari player/sesi, bukan generatif).
         if (centerTrack != null) {
             CoverArt(
                 track = centerTrack,
@@ -359,7 +326,6 @@ fun JamOrbit(
                 JamMarkIcon(color = tokens.accent, markSize = 40.dp)
             }
         }
-        // Avatar anggota di lingkaran.
         for ((i, member) in shown.withIndex()) {
             val angleRad = Math.toRadians(angles[i].toDouble())
             val dx = (cos(angleRad) * radiusPx).roundToInt()
@@ -403,12 +369,6 @@ fun JamOrbit(
 
 private enum class JamEmptyPendingAction { CREATE, JOIN }
 
-/**
- * Status kosong sesi (Pulse): orbit + Start a Jam + kolom kode
- * inline + Join. Logika deep link + login dipindah VERBATIM dari
- * JamStartSheet lama (6 kotak kode diganti kolom tunggal Pulse;
- * kode deep link tetap terisi + auto-join).
- */
 @Composable
 private fun JamEmptyState(
     state: SonaraState,
@@ -497,8 +457,6 @@ private fun JamEmptyState(
         error = null
         val sessionAlive = jamState.active && jamState.code.isNotEmpty()
         if (sessionAlive && jamState.code == code) {
-            // Sudah di sesi yang sama — tidak ada yang dilakukan
-            // (layar akan menampilkan sesi begitu aktif).
         } else {
             if (sessionAlive) {
                 error = "You're already in another Jam. Joining will leave it."
@@ -507,7 +465,6 @@ private fun JamEmptyState(
         }
     }
 
-    // Diri sendiri di orbit (jujur: hanya "You", tanpa member palsu).
     val selfMember = if (syncState.signedIn) {
         listOf(
             JamMember(
@@ -624,22 +581,11 @@ private fun JamEmptyState(
     }
 }
 
-/**
- * Isi sesi Jam dalam urutan Pulse — dipakai layar full-screen DAN
- * sheet overlay Jam ([JamSessionSheetContent]): satu implementasi,
- * dua wadah. Menutup wadah TIDAK keluar dari sesi.
- */
 @Composable
 fun JamSessionBody(
     state: SonaraState,
     onOpenDetail: (Track) -> Unit,
     modifier: Modifier = Modifier,
-    /**
-     * Dipanggil sekali per batch reaksi segar (lokal maupun remote —
-     * sumbernya snapshot yang sama). Layar Jam memakainya untuk
-     * overlay emoji terbang; sheet overlay tidak mengopernya, jadi
-     * perilaku sheet TIDAK berubah.
-     */
     onFreshReactions: (List<JamReaction>) -> Unit = {},
 ) {
     val jamState by state.jam.uiState.collectAsState()
@@ -647,8 +593,6 @@ fun JamSessionBody(
     val currentTrack by state.player.currentTrack.collectAsState()
     val listState = rememberLazyListState()
 
-    // ---- Reaksi cepat (v1.10.17): pola yang sama dengan sheet lama —
-    // reaksi BARU mengambang ~3 detik di atas tombol, lalu hilang.
     val reactionScope = rememberCoroutineScope()
     var floatingReactions by remember(jamState.code) { mutableStateOf<List<JamReaction>>(emptyList()) }
     var seenReactionKeys by remember(jamState.code) { mutableStateOf<Set<String>>(emptySet()) }
@@ -674,8 +618,6 @@ fun JamSessionBody(
         }
     }
 
-    // ---- Cari + tambah lagu (logika yang sama dengan sheet lama):
-    // debounce 600ms, max 6 hasil.
     var searchQuery by remember { mutableStateOf("") }
     var searchResults by remember { mutableStateOf<List<Track>>(emptyList()) }
     var searchBusy by remember { mutableStateOf(false) }
@@ -693,15 +635,12 @@ fun JamSessionBody(
         searchBusy = false
     }
 
-    // ---- Chat: kirim lalu gulir ke pesan terbaru.
     var chatInput by remember { mutableStateOf("") }
     var scrollToChat by remember { mutableStateOf(false) }
     val messageCount = jamState.messages.size
     LaunchedEffect(messageCount) {
         if (scrollToChat && messageCount > 0) {
             scrollToChat = false
-            // Indeks item terakhir = tombol Share/End; pesan terakhir
-            // ada tepat sebelumnya — gulir ke akhir daftar.
             runCatching { listState.animateScrollToItem(listState.layoutInfo.totalItemsCount - 1) }
         }
     }
@@ -731,7 +670,6 @@ fun JamSessionBody(
         modifier = modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 8.dp),
     ) {
         item {
-            // 1. Judul + badge (Pulse: nama sesi + "N listening · host").
             Text(
                 "Jam session",
                 fontSize = 30.sp,
@@ -775,12 +713,10 @@ fun JamSessionBody(
             }
         }
         item {
-            // 2. Orbit.
             Spacer(Modifier.height(6.dp))
             JamOrbit(members = jamState.orbitMembers, centerTrack = centerTrack)
         }
         item {
-            // 3. Kotak kode invite + Copy (link bridge https yang sudah ada).
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
@@ -809,7 +745,6 @@ fun JamSessionBody(
             }
         }
         item {
-            // 4. Toggle kontrol bersama (host saja yang mengubah).
             Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -843,7 +778,6 @@ fun JamSessionBody(
             }
         }
         item {
-            // 5. Reaksi (sistem 10.17 — tombol + mengambang).
             Spacer(Modifier.height(10.dp))
             if (floatingReactions.isNotEmpty()) {
                 Row(
@@ -903,7 +837,6 @@ fun JamSessionBody(
             Spacer(Modifier.height(16.dp))
         }
         item {
-            // 6. Now playing.
             Text("Now playing", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = InkBlack)
             Spacer(Modifier.height(8.dp))
             Row(
@@ -980,7 +913,6 @@ fun JamSessionBody(
             Spacer(Modifier.height(16.dp))
         }
         item {
-            // 7. Antrean Jam + vote + reorder + hapus host-only.
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     "Up next (${jamState.upcomingQueue.size})",
@@ -1049,7 +981,6 @@ fun JamSessionBody(
                                 .padding(vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            // Tombol vote (Pulse): chevron + jumlah.
                             val voted = item.key in jamState.votedKeys
                             val count = jamState.voteCounts[item.key] ?: 0
                             Column(
@@ -1140,7 +1071,6 @@ fun JamSessionBody(
             }
         }
         item {
-            // 8. Tambah lagu (kolom cari inline, pola sheet lama).
             Spacer(Modifier.height(12.dp))
             OutlinedTextField(
                 value = searchQuery,
@@ -1196,7 +1126,6 @@ fun JamSessionBody(
             }
         }
         item {
-            // 9. Chat.
             Spacer(Modifier.height(16.dp))
             Text("Chat", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = InkBlack)
             Spacer(Modifier.height(8.dp))
@@ -1305,21 +1234,7 @@ fun JamSessionBody(
     }
 }
 
-// jamStatusText + shareJamCode live in JamUi.kt (internal) — reused here.
 
-/**
- * Overlay emoji reaksi terbang (v1.10.43, perilaku Pulse — BUKAN
- * salinan aset/lagu Pulse): emoji muncul di sepertiga bawah layar,
- * naik melintasi layar sambil bergeser horizontal + berotasi, lalu
- * memudar selama [FLOATING_REACTION_LIFETIME_MS]. Overlay ini
- * SENGAJA tanpa modifier sentuhan apa pun (tanpa clickable /
- * pointerInput), jadi sentuhan jatuh tembus ke LazyColumn di
- * bawahnya dan tidak ada layout yang bergeser. Hanya di layar Jam
- * layar-penuh — sheet overlay tidak memakai overlay ini (perilaku
- * sheet tetap baris statis 10.17). Saat reduced-motion, overlay
- * tidak dipasang sama sekali; badge statis di atas tombol reaksi
- * (yang sudah ada) menjadi fallback.
- */
 @Composable
 private fun FloatingReactionOverlay(
     floaters: List<FloatingReaction>,
@@ -1330,7 +1245,7 @@ private fun FloatingReactionOverlay(
         val width = maxWidth
         val height = maxHeight
         floaters.forEach { floater ->
-            key(floater.key) {
+            key(floater.key, floater.slot) {
                 FloatingReactionFloater(
                     floater = floater,
                     containerWidth = width,
@@ -1342,7 +1257,6 @@ private fun FloatingReactionOverlay(
     }
 }
 
-/** Satu emoji terbang: satu Animatable per item, cakupan recomposition sekecil mungkin. */
 @Composable
 private fun FloatingReactionFloater(
     floater: FloatingReaction,
@@ -1350,8 +1264,8 @@ private fun FloatingReactionFloater(
     containerHeight: Dp,
     onExpired: (String) -> Unit,
 ) {
-    val progress = remember(floater.key) { Animatable(0f) }
-    LaunchedEffect(floater.key) {
+    val progress = remember(floater.key, floater.slot) { Animatable(0f) }
+    LaunchedEffect(floater.key, floater.slot) {
         progress.animateTo(
             1f,
             animationSpec = tween(
@@ -1363,25 +1277,23 @@ private fun FloatingReactionFloater(
     }
     val density = LocalDensity.current
     val p = progress.value
-    // Spawn: sepertiga bawah layar (pola Pulse: titik spawn tetap di
-    // bawah, tidak mengikuti baris reaksi yang bisa ter-gulir),
-    // x tersebar 18–82% lebar dari seed kunci; naik ~46% tinggi layar.
     val startXFrac = floatingStartFraction(floater.seed)
-    val risePx = with(density) { (containerHeight * 0.46f).toPx() }
+    val risePx = with(density) { (containerHeight * 0.70f).toPx() }
     val startYPx = with(density) { (containerHeight * 0.78f).toPx() }
-    val halfGlyphPx = with(density) { 17.dp.toPx() }
+    val halfGlyphPx = with(density) { 28.dp.toPx() }
     val xPx = with(density) { (containerWidth * startXFrac).toPx() } +
-        with(density) { floatingDriftDp(floater.seed).dp.toPx() } * p - halfGlyphPx
+        with(density) { floatingDriftDp(floater.seed).dp.toPx() } * p +
+        with(density) { floatingBurstOffsetDp(floater.slot).dp.toPx() } - halfGlyphPx
     val yPx = startYPx - risePx * p - halfGlyphPx
     val floaterAlpha = when {
-        p < 0.1f -> p / 0.1f
-        p > 0.65f -> (1f - p) / 0.35f
+        p < 0.08f -> p / 0.08f
+        p > 0.70f -> (1f - p) / 0.30f
         else -> 1f
     }
-    val scale = 0.85f + 0.25f * p
+    val scale = floatingPopScale(p)
     Text(
         text = reactionEmoji(floater.reactionId),
-        fontSize = 34.sp,
+        fontSize = 56.sp,
         style = TextStyle(
             shadow = Shadow(
                 color = InkBlack.copy(alpha = 0.25f),
@@ -1391,7 +1303,7 @@ private fun FloatingReactionFloater(
         modifier = Modifier.graphicsLayer {
             translationX = xPx
             translationY = yPx
-            rotationZ = floatingRotationDeg(floater.seed) * p
+            rotationZ = floatingRotationDeg(floater.seed) * p + floatingWobbleDeg(floater.seed, p)
             scaleX = scale
             scaleY = scale
             alpha = floaterAlpha

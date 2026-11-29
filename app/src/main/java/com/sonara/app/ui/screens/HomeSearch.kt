@@ -78,6 +78,9 @@ import com.sonara.app.data.sortSearchTracks
 import androidx.compose.material.icons.filled.Search
 import com.sonara.app.data.archiveMixTracks
 import com.sonara.app.data.communityPicksTracks
+import com.sonara.app.data.filterHiddenTracks
+import com.sonara.app.data.forgottenFavoriteTracks
+import com.sonara.app.data.listenAgainTracks
 import com.sonara.app.data.CHARTS_PROVENANCE
 import com.sonara.app.data.ChartRegion
 import com.sonara.app.data.EXPLORE_TILES
@@ -91,6 +94,8 @@ import com.sonara.app.data.formatDurationMs
 import com.sonara.app.data.isUsableArtist
 import com.sonara.app.data.KeepListeningPolicy
 import com.sonara.app.data.moodChipLabel
+import com.sonara.app.data.defaultMood
+import com.sonara.app.data.seedDefaultMood
 import com.sonara.app.data.posterTracks
 import com.sonara.app.data.recapCards
 import com.sonara.app.data.replayMixTracks
@@ -173,18 +178,6 @@ private fun greetingForHour(hour: Int): String = when (hour) {
     else -> "evening"
 }
 
-/**
- * Beranda persis screenshot ground truth v1.7:
- * header avatar gold "T" + sapaan mengikuti waktu + "tuan 👋" +
- * tombol not bulat putih; Kartu Poster gold 204dp; caption mono;
- * "Lagi ramai" + baris lagu format screenshot (cover 54dp,
- * titik sumber + durasi + label di kanan).
- * v1.10.4: bila login Google, header menampilkan identitas akun
- * Google (foto profil + display name) — belum login/logout =
- * tampilan lama. Data = pencarian YTM nyata + lagu yang disukai
- * (lokal) — tidak pernah konten palsu. Data dipegang SonaraState
- * supaya ganti tab tidak memuat ulang + kedip.
- */
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
 fun HomeScreen(
@@ -194,18 +187,15 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onOpenDetail: (Track) -> Unit,
     onOpenJam: () -> Unit,
-    /** Auto-hide chrome bawah (v1.10.18). Null = tidak ada observer. */
     onChromeScroll: ((Int, Int) -> Unit)? = null,
-    /** Buka profil artis dari sheet lagu (v1.10.18). */
     onOpenArtist: ((String, String?) -> Unit)? = null,
+    onOpenStats: () -> Unit = {},
 ) {
     var sheetTrack by remember { mutableStateOf<Track?>(null) }
     val player = state.player
     val scope = rememberCoroutineScope()
     val currentTrack by player.currentTrack.collectAsState()
     val isPlaying by player.isPlaying.collectAsState()
-    // v1.10.4: identitas akun Google untuk header (reaktif — berubah
-    // begitu login/logout selesai, tanpa restart app).
     val syncState by state.sync.uiState.collectAsState()
     val identity = resolveHeaderIdentity(
         syncState.signedIn,
@@ -217,31 +207,78 @@ fun HomeScreen(
         if (!state.homeLoaded && !state.homeLoading) state.loadHome(scope)
         state.loadHomeSections(scope)
     }
-    // v1.10.21: rak artis diikuti + multi-select daftar Home.
     val homeContext = LocalContext.current
     val homeSelection = rememberSelectionState()
     var homeBulkSave by remember { mutableStateOf<List<Track>?>(null) }
     val homeJamState by state.jam.uiState.collectAsState()
-    // v1.0.7: layout Beranda dibaca segar dari store tiap komposisi.
     val homeLayout = LayoutPolicy.fromStorage(state.store.homeLayout)
     BackHandler(enabled = homeSelection.modeActive) { homeSelection.exitMode() }
     LaunchedEffect(Unit) { state.loadFollowedReleases(scope) }
     LaunchedEffect(state.followedVersion) { state.loadFollowedReleases(scope) }
-    // v1.10.18: chip mood (All = feed Beranda yang sudah ada;
-    // mood lain = satu query bertema lewat jalur search yang sama).
-    // v1.10.25: semua query Indonesia + gl=ID/hl=id.
-    var mood by remember { mutableStateOf(MoodChip.ALL) }
+    val preferredDayPart = remember(state.tasteVersion) { state.preferredDayPart() }
+    val preferredMood: MoodChip? = when (preferredDayPart) {
+        "morning" -> MoodChip.ENERGIZE
+        "afternoon" -> MoodChip.FEEL_GOOD
+        "evening" -> MoodChip.RELAX
+        else -> null
+    }
+    var moodOverride by remember { mutableStateOf<MoodChip?>(null) }
+    val seedMood: MoodChip? = remember(state.tasteVersion) {
+        seedDefaultMood(state.store.tasteSeed())
+    }
+    val mood = moodOverride ?: defaultMood(seedMood, preferredMood)
     LaunchedEffect(mood) { state.loadMood(scope, mood) }
-    // Data lokal ASLI untuk mix + recap, disegarkan tiap ganti lagu
-    // (hitungan/riwayat dicatat saat lagu mulai diputar).
+    val tasteProfile = remember(state.tasteVersion, currentTrack?.id) {
+        state.tasteProfileNow()
+    }
+    val feedbackState = remember(state.tasteVersion, currentTrack?.id) {
+        state.store.feedbackFilterState(System.currentTimeMillis())
+    }
+    LaunchedEffect(state.tasteVersion) {
+        state.loadBecauseRows(scope)
+        state.loadFreshFinds(scope)
+    }
     val recentLocal = remember(currentTrack?.id) { state.store.recentTracks() }
     val playCountsLocal = remember(currentTrack?.id) { state.store.playCounts() }
+    val listenAgain = remember(state.tasteVersion, currentTrack?.id) {
+        listenAgainTracks(
+            playCountsLocal, state.store.playEvents(), state.store.likedTracks(),
+            state.store.skipEvents(), feedbackState.hiddenArtistKeys,
+            feedbackState.hiddenTrackIds, feedbackState.notInterested,
+            System.currentTimeMillis(),
+        )
+    }
+    val forgottenFavorites = remember(state.tasteVersion, currentTrack?.id) {
+        forgottenFavoriteTracks(
+            playCountsLocal, state.store.playEvents(),
+            feedbackState.hiddenArtistKeys, feedbackState.hiddenTrackIds,
+            feedbackState.notInterested, System.currentTimeMillis(),
+        )
+    }
 
-    // Daftar Beranda: trending + lagu yang disukai (lokal),
-    // duplikat judul+artis digabung jadi satu baris.
+    val visibleTrending = remember(state.homeTrending, state.tasteVersion) {
+        filterHiddenTracks(
+            state.homeTrending, feedbackState.hiddenArtistKeys,
+            feedbackState.hiddenTrackIds, feedbackState.notInterested,
+            System.currentTimeMillis(),
+        )
+    }
+    val visibleTop = remember(state.homeTop, state.tasteVersion) {
+        filterHiddenTracks(
+            state.homeTop, feedbackState.hiddenArtistKeys,
+            feedbackState.hiddenTrackIds, feedbackState.notInterested,
+            System.currentTimeMillis(),
+        )
+    }
+    val visibleLiked = remember(state.homeLiked, state.tasteVersion) {
+        filterHiddenTracks(
+            state.homeLiked, feedbackState.hiddenArtistKeys,
+            feedbackState.hiddenTrackIds, feedbackState.notInterested,
+            System.currentTimeMillis(),
+        )
+    }
     val mergedTracks: List<Pair<Track, Set<Source>>> =
-        mergeTracks(state.homeTrending + state.homeLiked)
-    // v1.10.21: daftar berubah = seleksi basi.
+        mergeTracks(visibleTrending + visibleLiked)
     LaunchedEffect(mergedTracks, state.followedReleases, state.sectionCommunity, mood) {
         if (homeSelection.modeActive) homeSelection.exitMode()
     }
@@ -249,16 +286,7 @@ fun HomeScreen(
     val loadFailed = state.homeFailed
 
     Column(Modifier.fillMaxSize()) {
-        // Header (v1.10.18): Back DIHAPUS di Home root — Home
-        // adalah tab root, tidak ada layar di bawahnya; Back sistem
-        // tetap berfungsi. Avatar + gir 40dp, sapaan ellipsis.
-        // v1.10.4: avatar = foto profil akun Google bila login
-        // (inisial nama sebagai fallback bila foto gagal/offline),
-        // nama = display name akun Google; belum login = "T"/"tuan".
         Box(Modifier.fillMaxWidth()) {
-            // v1.10.27: field GETAR di belakang header Beranda —
-            // mengalir saat lagu jalan (seed lagu berjalan), diam
-            // saat jeda; statis saat reduced-motion (GetarField).
             val headerTokens = CurrentTokens
             if (headerTokens.flowField) {
                 GetarField(
@@ -292,9 +320,6 @@ fun HomeScreen(
                     fontWeight = FontWeight.Black,
                     color = OnAvatar,
                 )
-                // Foto profil menutup inisial bila berhasil dimuat;
-                // gagal/offline → AsyncImage tidak menggambar apa-apa
-                // sehingga inisial tetap terlihat (tanpa crash).
                 if (identity.photoUrl != null) {
                     AsyncImage(
                         model = identity.photoUrl,
@@ -305,11 +330,6 @@ fun HomeScreen(
                 }
             }
             Spacer(Modifier.width(8.dp))
-            // v1.10.7: kolom sapaan/nama fleksibel — tiap baris
-            // maxLines=1 + ellipsis, TIDAK PERNAH wrap di tengah
-            // kata ("Good afternoo/n", "frien/d" di HP user v1.10.6).
-            // Proporsi ditata ulang (avatar 48dp, gir 44dp, spacer
-            // diperketat) supaya kolom tidak gepeng di 360dp.
             Column(Modifier.weight(1f)) {
                 val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
                 Text(
@@ -329,10 +349,6 @@ fun HomeScreen(
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 )
             }
-            // v1.10.6: affordance Jam — satu elemen tambahan di sisi
-            // kanan baris header (tidak menggeser layout lain);
-            // v1.10.40: mark broadcast logo-saja (dulu pill "Jam" /
-            // kode saat sesi aktif); cakram AccentFill menandai LIVE.
             Spacer(Modifier.width(6.dp))
             JamEntryPill(state = state, onClick = onOpenJam)
             Spacer(Modifier.width(6.dp))
@@ -345,10 +361,6 @@ fun HomeScreen(
                     .clickable { onOpenSettings() },
                 contentAlignment = Alignment.Center,
             ) {
-                // v1.10.6: gir KUSTOM gambar tangan (ArusGearIcon —
-                // vektor orisinal gaya ARUS, bukan ikon template),
-                // tint ink seperti glyph sebelumnya, posisi/ukuran/
-                // perilaku tombol tidak berubah (buka Settings).
                 Icon(
                     imageVector = ArusGearIcon,
                     contentDescription = "Settings",
@@ -376,10 +388,6 @@ fun HomeScreen(
                 onAction = { state.loadHome(scope) },
             )
         } else {
-            // v1.10.7: contentPadding bawah pengaman — padding
-            // Scaffold sudah mengosongkan chrome bawah (strip +
-            // mini player + nav); 8dp ini ruang napas ekstra supaya
-            // baris terakhir tidak pernah terpotong di balik strip.
             val homeListState = rememberLazyListState()
             if (onChromeScroll != null) {
                 ChromeScrollEffect(
@@ -393,10 +401,6 @@ fun HomeScreen(
                 state = homeListState,
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 8.dp),
             ) {
-                    // Feed mengikuti mood: All = feed Beranda
-                    // yang sudah ada; mood lain = moodTracks.
-                    // Dihitung di sini (di luar scope item) supaya
-                    // stickyHeader bar seleksi bisa memakainya.
                     val feedRows: List<Pair<Track, Set<Source>>> =
                         if (mood == MoodChip.ALL) {
                             mergedTracks
@@ -404,14 +408,22 @@ fun HomeScreen(
                             mergeTracks(state.moodTracks)
                         }
                     val railTracks = if (mood == MoodChip.ALL) {
-                        posterTracks(state.homeTrending + state.homeTop)
+                        posterTracks(visibleTrending + visibleTop)
                     } else {
                         posterTracks(state.moodTracks)
                     }
-                    val community = communityPicksTracks(state.sectionCommunity)
-                    val followedShelf = state.followedReleases
-                    // Kunci dihitung langsung (tanpa remember): isi
-                    // scope LazyColumn bukan konteks @Composable.
+                    val community = communityPicksTracks(
+                        filterHiddenTracks(
+                            state.sectionCommunity, feedbackState.hiddenArtistKeys,
+                            feedbackState.hiddenTrackIds, feedbackState.notInterested,
+                            System.currentTimeMillis(),
+                        ),
+                    )
+                    val followedShelf = filterHiddenTracks(
+                        state.followedReleases, feedbackState.hiddenArtistKeys,
+                        feedbackState.hiddenTrackIds, feedbackState.notInterested,
+                        System.currentTimeMillis(),
+                    )
                     val feedKeys = occurrenceKeys(feedRows.map { it.first.id })
                     val communityKeys = occurrenceKeys(community.map { it.id })
                     val followedKeys = occurrenceKeys(followedShelf.map { it.id })
@@ -443,14 +455,51 @@ fun HomeScreen(
                             )
                         }
                     }
+                    val defaultChip = seedMood ?: preferredMood
+                    val chipOrder = if (defaultChip != null && defaultChip != MoodChip.ALL) {
+                        listOf(MoodChip.ALL, defaultChip) +
+                            MoodChip.entries.filter { it != MoodChip.ALL && it != defaultChip }
+                    } else {
+                        MoodChip.entries
+                    }
                     item {
-                        MoodChipBar(selected = mood, onSelect = { mood = it })
+                        MoodChipBar(
+                            selected = mood,
+                            onSelect = { moodOverride = it },
+                            ordered = chipOrder,
+                        )
+                    }
+                    if (seedMood != null && moodOverride == null && mood == seedMood) {
+                        item {
+                            Text(
+                                "Starting with ${moodChipLabel(mood)} — based on the moods you picked.",
+                                fontSize = 13.sp,
+                                color = InkMuted,
+                                modifier = Modifier.padding(
+                                    horizontal = ContentMargin,
+                                    vertical = 2.dp,
+                                ),
+                            )
+                        }
+                    }
+                    if (seedMood == null && preferredMood != null && moodOverride == null && mood != MoodChip.ALL) {
+                        item {
+                            Text(
+                                "Starting with ${moodChipLabel(mood)} — based on when you usually listen.",
+                                fontSize = 13.sp,
+                                color = InkMuted,
+                                modifier = Modifier.padding(
+                                    horizontal = ContentMargin,
+                                    vertical = 2.dp,
+                                ),
+                            )
+                        }
                     }
                     item {
                         HomePosterRail(
                             kicker = "The best tunes right now",
                             title = if (mood == MoodChip.ALL) {
-                                "Hits today"
+                                if (tasteProfile.hasData) "Hits today" else "Popular in Indonesia"
                             } else {
                                 moodChipLabel(mood)
                             },
@@ -463,9 +512,78 @@ fun HomeScreen(
                             },
                         )
                     }
-                    // Kartu bertinta "Community Picks" — SATU hasil
-                    // pencarian bertema; label jujur, bukan klaim
-                    // personalisasi ("Made for you" tidak ditulis).
+                    if (listenAgain.isNotEmpty()) {
+                        item {
+                            HomePosterRail(
+                                kicker = "Songs you keep coming back to",
+                                title = "Listen again",
+                                tracks = listenAgain,
+                                loading = false,
+                                layout = homeLayout,
+                                onPlay = { track ->
+                                    player.playTrack(track)
+                                    onOpenDetail(track)
+                                },
+                            )
+                        }
+                    }
+                    if (forgottenFavorites.isNotEmpty()) {
+                        item {
+                            HomePosterRail(
+                                kicker = "You haven't played these in 30+ days",
+                                title = "Forgotten favorites",
+                                tracks = forgottenFavorites,
+                                loading = false,
+                                layout = homeLayout,
+                                onPlay = { track ->
+                                    player.playTrack(track)
+                                    onOpenDetail(track)
+                                },
+                            )
+                        }
+                    }
+                    for (row in state.becauseRows) {
+                        item {
+                            Column {
+                                SectionHeader(
+                                    title = "Because you listened to ${row.artist}",
+                                    rightText = "${row.tracks.size} SONGS",
+                                )
+                                Text(
+                                    row.reason,
+                                    fontSize = 13.sp,
+                                    color = InkMuted,
+                                    modifier = Modifier.padding(
+                                        horizontal = ContentMargin,
+                                        vertical = 2.dp,
+                                    ),
+                                )
+                                for ((bIndex, bTrack) in row.tracks.withIndex()) {
+                                    key("because-${row.artist}-$bIndex-${bTrack.id}") {
+                                        TrackRow(
+                                            chartNumber = bIndex + 1,
+                                            track = bTrack,
+                                            durations = state.durations,
+                                            onClick = {
+                                                player.playTrack(bTrack)
+                                                onOpenDetail(bTrack)
+                                            },
+                                            isCurrent = currentTrack?.id == bTrack.id,
+                                            isPlaying = isPlaying,
+                                            trailing = {
+                                                IconButton(onClick = { sheetTrack = bTrack }) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.MoreVert,
+                                                        contentDescription = "Song menu",
+                                                    )
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if (community.isNotEmpty()) {
                         item {
                             CommunityPicksCard(
@@ -491,9 +609,6 @@ fun HomeScreen(
                             )
                         }
                     }
-                    // Mix besar dari data lokal ASLI (riwayat +
-                    // hitungan putar). Keduanya kosong → seksi
-                    // disembunyikan (tanpa mix karangan).
                     val archiveMix = archiveMixTracks(recentLocal, playCountsLocal)
                     val replayMix = replayMixTracks(playCountsLocal)
                     if (archiveMix.isNotEmpty() || replayMix.isNotEmpty()) {
@@ -508,7 +623,7 @@ fun HomeScreen(
                             ) {
                                 if (archiveMix.isNotEmpty()) {
                                     MixCard(
-                                        title = "Archive Mix",
+                                        title = "Recently played",
                                         tracks = archiveMix,
                                         onClick = {
                                             player.playQueue(archiveMix, 0)
@@ -522,7 +637,7 @@ fun HomeScreen(
                                 }
                                 if (replayMix.isNotEmpty()) {
                                     MixCard(
-                                        title = "Replay Mix",
+                                        title = "Most played",
                                         tracks = replayMix,
                                         onClick = {
                                             player.playQueue(replayMix, 0)
@@ -534,12 +649,15 @@ fun HomeScreen(
                             }
                         }
                     }
-                    // Workout: kartu lebar horizontal.
                     if (state.sectionWorkout.isNotEmpty()) {
                         item {
                             HomeWideRail(
                                 title = "Workout",
-                                tracks = state.sectionWorkout,
+                                tracks = filterHiddenTracks(
+                                    state.sectionWorkout, feedbackState.hiddenArtistKeys,
+                                    feedbackState.hiddenTrackIds, feedbackState.notInterested,
+                                    System.currentTimeMillis(),
+                                ),
                                 layout = homeLayout,
                                 onPlay = { player.playTrack(it) },
                             )
@@ -552,13 +670,18 @@ fun HomeScreen(
                             )
                         }
                     }
-                    // New releases: poster row dari pencarian rilisan baru.
                     if (state.sectionNewReleases.isNotEmpty()) {
                         item {
                             HomePosterRail(
                                 kicker = null,
                                 title = "New releases",
-                                tracks = posterTracks(state.sectionNewReleases),
+                                tracks = posterTracks(
+                                    filterHiddenTracks(
+                                        state.sectionNewReleases, feedbackState.hiddenArtistKeys,
+                                        feedbackState.hiddenTrackIds, feedbackState.notInterested,
+                                        System.currentTimeMillis(),
+                                    ),
+                                ),
                                 loading = false,
                                 layout = homeLayout,
                                 onPlay = { track ->
@@ -575,12 +698,6 @@ fun HomeScreen(
                             )
                         }
                     }
-                    // v1.0.5: rak Keep listening — episode/konten
-                    // panjang dengan posisi tersimpan, terbaru dulu,
-                    // tanpa yang sudah ditandai played. Dibaca langsung
-                    // dari store tiap komposisi (store tidak reaktif) —
-                    // kembali dari halaman acara langsung segar.
-                    // Kosong = disembunyikan, tanpa konten palsu.
                     val keepListening = KeepListeningPolicy.keepListeningList(
                         state.store.resumeSnapshots(),
                         state.store.playedEpisodeIds(),
@@ -649,15 +766,21 @@ fun HomeScreen(
                             }
                         }
                     }
-                    // v1.10.21: rak artis diikuti — hanya bila ada
-                    // yang diikuti DAN ada isinya (cache/refresh);
-                    // kosong = disembunyikan, tanpa konten palsu.
                     if (followedShelf.isNotEmpty()) {
                         item {
                             Column {
                                 SectionHeader(
                                     title = "New from artists you follow",
                                     rightText = "${followedShelf.size} SONGS",
+                                )
+                                Text(
+                                    "New songs from artists you follow",
+                                    fontSize = 13.sp,
+                                    color = InkMuted,
+                                    modifier = Modifier.padding(
+                                        horizontal = ContentMargin,
+                                        vertical = 2.dp,
+                                    ),
                                 )
                                 for ((fIndex, fTrack) in followedShelf.withIndex()) {
                                     val fKey = selectionKey("followed", followedKeys[fIndex])
@@ -694,9 +817,34 @@ fun HomeScreen(
                             }
                         }
                     }
-                    // Recap: 2 kartu warna-warni dari data lokal asli,
-                    // tanpa klaim rentang waktu. Kosong → sembunyi.
-                    val recaps = recapCards(playCountsLocal, recentLocal)
+                    val freshVisible = filterHiddenTracks(
+                        state.freshFinds, feedbackState.hiddenArtistKeys,
+                        feedbackState.hiddenTrackIds, feedbackState.notInterested,
+                        System.currentTimeMillis(),
+                    )
+                    if (freshVisible.isNotEmpty()) {
+                        item {
+                            HomePosterRail(
+                                kicker = "New artists, similar to what you play",
+                                title = "Fresh finds",
+                                tracks = freshVisible,
+                                loading = false,
+                                layout = homeLayout,
+                                onPlay = { track ->
+                                    player.playTrack(track)
+                                    onOpenDetail(track)
+                                },
+                            )
+                        }
+                    }
+                    val recaps = recapCards(playCountsLocal, recentLocal).mapNotNull { card ->
+                        val visible = filterHiddenTracks(
+                            card.tracks, feedbackState.hiddenArtistKeys,
+                            feedbackState.hiddenTrackIds, feedbackState.notInterested,
+                            System.currentTimeMillis(),
+                        )
+                        if (visible.isEmpty()) null else card.copy(tracks = visible)
+                    }
                     if (recaps.isNotEmpty()) {
                         item {
                             HomeRecapRail(
@@ -708,7 +856,6 @@ fun HomeScreen(
                             )
                         }
                     }
-                    // Kartu stasiun gelap: masuk Jam dari Home.
                     item {
                         JamStationCard(onOpenJam = onOpenJam)
                     }
@@ -789,7 +936,6 @@ fun HomeScreen(
         )
     }
 
-    // v1.10.21: sheet simpan banyak lagu — menutup sheet keluar mode.
     homeBulkSave?.let { bulkTracks ->
         SaveTracksToPlaylistSheet(
             tracks = bulkTracks,
@@ -803,9 +949,7 @@ fun HomeScreen(
 }
 
 
-// ---- Komponen tumpukan Home baru (v1.10.18) ----------------------------
 
-/** Lagu terpilih di semua daftar Home (feed, Community Picks, rak ikuti). */
 private fun homeSelectedTracks(
     selection: SelectionState,
     feedRows: List<Pair<Track, Set<Source>>>,
@@ -828,9 +972,12 @@ private fun homeSelectedTracks(
     return out
 }
 
-/** Bar chip mood tap-only di bawah header Home. */
 @Composable
-private fun MoodChipBar(selected: MoodChip, onSelect: (MoodChip) -> Unit) {
+private fun MoodChipBar(
+    selected: MoodChip,
+    onSelect: (MoodChip) -> Unit,
+    ordered: List<MoodChip> = MoodChip.entries,
+) {
     val moodTokens = CurrentTokens
     LazyRow(
         Modifier
@@ -839,7 +986,7 @@ private fun MoodChipBar(selected: MoodChip, onSelect: (MoodChip) -> Unit) {
         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = ContentMargin),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        items(MoodChip.entries, key = { it.name }) { mood ->
+        items(ordered, key = { it.name }) { mood ->
             val isSelected = mood == selected
             Box(
                 Modifier
@@ -867,7 +1014,6 @@ private fun MoodChipBar(selected: MoodChip, onSelect: (MoodChip) -> Unit) {
     }
 }
 
-/** Rel poster horizontal (artwork asli + judul + artis, tap = putar). */
 @Composable
 private fun HomePosterRail(
     kicker: String?,
@@ -875,7 +1021,6 @@ private fun HomePosterRail(
     tracks: List<Track>,
     loading: Boolean,
     onPlay: (Track) -> Unit,
-    /** v1.0.7: EDITORIAL = rel horizontal; COMPACT = daftar; GRID = ubin 2 kolom. */
     layout: HomeLayout = HomeLayout.EDITORIAL,
 ) {
     Column {
@@ -902,8 +1047,6 @@ private fun HomePosterRail(
             return
         }
         if (tracks.isEmpty()) return
-        // v1.0.7: COMPACT/GRID dirender non-lazy di dalam Column yang
-        // sama; EDITORIAL jatuh ke LazyRow di bawah (tidak berubah).
         val railMode = LayoutPolicy.railMode(layout)
         if (railMode != LayoutPolicy.RailMode.RAIL) {
             if (railMode == LayoutPolicy.RailMode.LIST) {
@@ -967,7 +1110,6 @@ private fun HomePosterRail(
     }
 }
 
-/** Satu ubin grid Beranda (v1.0.7): CoverArt + judul + artis. */
 @Composable
 private fun HomeGridTile(track: Track, onPlay: (Track) -> Unit) {
     Column(Modifier.clickable { onPlay(track) }) {
@@ -991,7 +1133,6 @@ private fun HomeGridTile(track: Track, onPlay: (Track) -> Unit) {
     }
 }
 
-/** Satu baris rapat Beranda (v1.0.7): cover kecil + judul + artis. */
 @Composable
 private fun HomeCompactRow(track: Track, onPlay: (Track) -> Unit) {
     Row(
@@ -1030,22 +1171,16 @@ private fun HomeCompactRow(track: Track, onPlay: (Track) -> Unit) {
     }
 }
 
-/**
- * Kartu bertinta "Community Picks": tint oranye muda ARUS + header
- * (judul + tombol play besar) + 3 baris lagu dengan menu 3-titik.
- */
 @Composable
 private fun CommunityPicksCard(
     tracks: List<Track>,
     onPlayAll: () -> Unit,
     onPlay: (Track) -> Unit,
     onMenu: (Track) -> Unit,
-    /** Multi-select (v1.10.21): null = tidak ada seleksi di kartu ini. */
     selectionState: SelectionState? = null,
     selectionKeys: List<String> = emptyList(),
     isCurrentTrack: (String) -> Boolean = { false },
     isPlaying: Boolean = false,
-    /** Durasi per videoId (v1.10.31) — diteruskan ke TrackRow. */
     durations: TrackDurations? = null,
 ) {
     Column(
@@ -1122,7 +1257,6 @@ private fun CommunityPicksCard(
     }
 }
 
-/** Kartu mix besar: artwork asli lagu pertama + scrim + judul. */
 @Composable
 private fun MixCard(
     title: String,
@@ -1184,10 +1318,6 @@ private fun MixCard(
             Icon(
                 imageVector = Icons.Filled.PlayArrow,
                 contentDescription = null,
-                // v1.10.34: InkFixed, bukan InkBlack — lingkaran ini
-                // putih paten; InkBlack membalik antar mode dan tak
-                // kelihatan di 4 varian (cacat yang sama dengan
-                // tombol Back, lihat ArusBackButton).
                 tint = InkFixed,
                 modifier = Modifier.size(20.dp),
             )
@@ -1195,18 +1325,15 @@ private fun MixCard(
     }
 }
 
-/** Rel kartu lebar horizontal (Workout): kartu putih + artwork + teks. */
 @Composable
 private fun HomeWideRail(
     title: String,
     tracks: List<Track>,
     onPlay: (Track) -> Unit,
-    /** v1.0.7: sama seperti HomePosterRail — rel / daftar / grid. */
     layout: HomeLayout = HomeLayout.EDITORIAL,
 ) {
     Column {
         SectionHeader(title = title, rightText = "TAP TO PLAY")
-        // v1.0.7: COMPACT/GRID seperti HomePosterRail; EDITORIAL ke LazyRow.
         val wideMode = LayoutPolicy.railMode(layout)
         if (wideMode != LayoutPolicy.RailMode.RAIL) {
             if (wideMode == LayoutPolicy.RailMode.LIST) {
@@ -1287,13 +1414,11 @@ private fun HomeWideRail(
     }
 }
 
-/** Rel kartu recap warna-warni (warna digambar sendiri, bukan aset YTM). */
 @Composable
 private fun HomeRecapRail(
     cards: List<com.sonara.app.data.RecapCard>,
     onPlay: (com.sonara.app.data.RecapCard) -> Unit,
 ) {
-    // Lime + magenta, digambar sendiri sebagai warna blok.
     val recapColors = listOf(Color(0xFFD8F65C), Color(0xFFF26D9D))
     Column {
         SectionHeader(title = "Your recap", rightText = "TAP TO PLAY")
@@ -1344,7 +1469,6 @@ private fun HomeRecapRail(
     }
 }
 
-/** Kartu stasiun gelap "Listen together, in sync" + mark broadcast. */
 @Composable
 private fun JamStationCard(onOpenJam: () -> Unit) {
     Box(
@@ -1398,7 +1522,6 @@ private fun JamStationCard(onOpenJam: () -> Unit) {
     }
 }
 
-/** Baris error per seksi (gagal load) — tidak mengosongkan Home. */
 @Composable
 private fun HomeSectionError(text: String, onRetry: () -> Unit) {
     Column(
@@ -1414,7 +1537,6 @@ private fun HomeSectionError(text: String, onRetry: () -> Unit) {
 
 private data class GenreTileData(val name: String, val color: Color, val query: String = name)
 
-/** Target halaman genre: label tampil + query jalur fallback search. */
 private data class GenreTarget(val label: String, val query: String)
 
 private val GENRES = listOf(
@@ -1422,11 +1544,6 @@ private val GENRES = listOf(
     GenreTileData("Indie", GenreIndie),
     GenreTileData("Heartbreak", GenreGalau),
     GenreTileData("Rock", GenreRock),
-    // v1.10.7: kategori diperbanyak (13 total bersama Podcasts) —
-    // selera Indonesia + global. Label merangkap query pencarian
-    // (seperti "Heartbreak" menggantikan "Galau"): tiap label
-    // harus menghasilkan hasil pencarian yang benar; query
-    // dikirim lewat body JSON POST (aman untuk "R&B").
     GenreTileData("Dangdut", GenreDangdut),
     GenreTileData("K-Pop", GenreKPop),
     GenreTileData("Hip-Hop", GenreHipHop),
@@ -1437,19 +1554,8 @@ private val GENRES = listOf(
     GenreTileData("Metal", GenreMetal),
 )
 
-// Semua kategori Browse, termasuk Podcasts (v1.10.6). Artwork tile
-// diambil dari hasil teratas pencarian YTM kategori itu (bukan
-// gambar buatan) — lihat SonaraState.loadGenreArtworks. YtmResult
-// tidak membawa penanda tipe podcast, jadi tile Podcasts adalah
-// pencarian podcast (query "podcasts"); perilakunya ditulis jujur
-// di BUILD-v1.10.6.md.
 private val BROWSE_CATEGORIES = GENRES + GenreTileData("Podcasts", GenrePodcast, query = "podcasts")
 
-/**
- * Tile kategori ber-artwork asli YTM (v1.10.6): artwork hasil
- * teratas + scrim gelap + label. Bila artwork belum/gagal dimuat,
- * fallback jujur ke blok warna kategori (bukan tile kosong/rusak).
- */
 @Composable
 private fun GenreArtworkTile(
     genre: GenreTileData,
@@ -1459,10 +1565,7 @@ private fun GenreArtworkTile(
 ) {
     val tokens = CurrentTokens
     val tileShape = RoundedCornerShape(Corners.tile)
-    // v1.10.33: tile 1:1 — lebar dari weight pemanggil, tinggi mengikuti
-    // (dulu height 104.dp tetap).
     Box(modifier.aspectRatio(1f)) {
-        // Blok: bayangan keras + border tebal (prototype).
         if (tokens.hardShadow) {
             Box(
                 Modifier
@@ -1479,7 +1582,6 @@ private fun GenreArtworkTile(
             .background(genre.color)
             .then(
                 when {
-                    // PASAR: border putus-putus 2dp di atas tile.
                     tokens.dashedBorders -> Modifier.dashedBorder(2.dp, tokens.text, Corners.tile)
                     tokens.hardShadow -> Modifier.border(2.dp, tokens.text, tileShape)
                     else -> Modifier
@@ -1508,11 +1610,6 @@ private fun GenreArtworkTile(
                     ),
             )
         } else {
-            // v1.10.34: scrim yang SAMA di atas warna fallback —
-            // tanpa artwork, label putih di atas warna terang
-            // (Hip-Hop 1.79:1, Electronic 2.74:1, Jazz 2.94:1)
-            // praktis tak terbaca; dengan scrim 0.55 semua warna
-            // fallback >= 7.34:1. Hue tile tidak berubah.
             Box(
                 Modifier
                     .fillMaxSize()
@@ -1539,7 +1636,6 @@ private fun GenreArtworkTile(
     }
 }
 
-/** Rel lagu horizontal untuk seksi Browse (Popular now / Trending). */
 @Composable
 private fun BrowseSongRail(
     title: String,
@@ -1597,14 +1693,6 @@ private fun BrowseSongRail(
     }
 }
 
-/**
- * Cari persis screenshot ground truth v1.7:
- * headline editorial 2 baris + subteks + kolom cari pill putih
- * border gelap 2dp + "Jelajahi" + tile genre 2×2 + "Semua lagu"
- * + daftar format screenshot. Pencarian HIDUP (debounce 500ms),
- * sumber tunggal YouTube Music. Tap tile genre = cari genre itu
- * (data real).
- */
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
 fun SearchScreen(
@@ -1612,19 +1700,14 @@ fun SearchScreen(
     onBack: () -> Unit,
     presetQuery: String?,
     onPresetConsumed: () -> Unit,
-    /** Auto-hide chrome bawah (v1.10.18). Null = tidak ada observer. */
     onChromeScroll: ((Int, Int) -> Unit)? = null,
-    /** Buka profil artis dari sheet lagu (v1.10.18). */
     onOpenArtist: ((String, String?) -> Unit)? = null,
-    /** Buka halaman acara podcast dari baris acara hasil Cari (v1.0.5). */
     onOpenPodcastShow: ((String, String) -> Unit)? = null,
 ) {
     var query by remember { mutableStateOf("") }
     var sheetTrack by remember { mutableStateOf<Track?>(null) }
+    var collectionLoading by remember { mutableStateOf<String?>(null) }
     var searchJob by remember { mutableStateOf<Job?>(null) }
-    // v1.10.33: halaman genre khusus (tap tile genre/mood membuka
-    // halaman genre ala YTM, bukan daftar hasil search) + grid Browse
-    // ciut (4 genre + View all / Show less).
     var genreTarget by remember { mutableStateOf<GenreTarget?>(null) }
     var genresExpanded by remember { mutableStateOf(false) }
     BackHandler(enabled = genreTarget != null) { genreTarget = null }
@@ -1634,33 +1717,20 @@ fun SearchScreen(
     val isPlaying by state.player.isPlaying.collectAsState()
     val focusManager = LocalFocusManager.current
     val searchContext = LocalContext.current
-    // v1.0.3: urutan hasil + saran ketikan.
     var searchSort by remember { mutableStateOf(SearchSort.BEST_MATCH) }
     var suggestions by remember { mutableStateOf<List<SearchSuggestion>>(emptyList()) }
 
-    // ---- Riwayat pencarian (v1.10.16, lokal saja) ----
-    // Hanya query yang benar-benar dieksekusi (tombol Search /
-    // ketuk hasil). Query kategori Browse (tile) bukan pencarian
-    // ketikan user — tidak dicatat.
     var recentVersion by remember { mutableStateOf(0) }
     val recentSearches = remember(recentVersion) { state.store.recentSearches() }
     val genreQueries = remember { BROWSE_CATEGORIES.map { it.query }.toSet() }
     fun recordSearch(q: String) {
         val trimmed = q.trim()
         if (trimmed.length < 2 || genreQueries.contains(trimmed)) return
-        // Link yang ditempel bukan pencarian — tidak dicatat.
         if (parseYtmLink(trimmed) != YtmLinkResult.Invalid || trimmed.contains("://")) return
         state.store.addRecentSearch(trimmed)
         recentVersion++
     }
 
-    /**
-     * Link yang ditempel (v1.0.3): video → pola pending-link yang
-     * sama dengan MainActivity (SonaraApp me-resolve + memutar +
-     * membuka detail); playlist saja → toast jujur; link layanan
-     * lain (link layanan lain tidak didukung) → toast jujur,
-     * tanpa pencarian teks sampah. True = sudah ditangani.
-     */
     fun openPastedLink(text: String): Boolean {
         val q = text.trim()
         return when (val parsed = parseYtmLink(q)) {
@@ -1690,8 +1760,6 @@ fun SearchScreen(
         }
     }
 
-    // Data browse "Semua lagu" (saat query kosong): katalog nyata
-    // Beranda yang sudah dimuat di root.
     LaunchedEffect(Unit) {
         if (!state.homeLoaded && !state.homeLoading) state.loadHome(scope)
         state.loadGenreArtworks(scope)
@@ -1703,8 +1771,6 @@ fun SearchScreen(
     fun doSearch() {
         val q = query.trim()
         if (q.isEmpty()) return
-        // v1.0.3: link ditempel → buka langsung, JANGAN dicari
-        // sebagai teks.
         if (openPastedLink(q)) return
         state.searchError = null
         state.searchBusy = true
@@ -1715,15 +1781,13 @@ fun SearchScreen(
             var ytmError: String? = null
             var showRows = emptyList<Track>()
             withContext(Dispatchers.IO) {
-                // v1.0.3: urutan selain best match memaksa jalur
-                // Kotlin (urut sisi klien dari hitungan/tahun yang
-                // benar-benar dibawa respons — lihat SearchSortPolicy).
-                ytmApi.search(q, forceKotlin = searchSort != SearchSort.BEST_MATCH)
+                ytmApi.search(
+                    q,
+                    forceKotlin = searchSort != SearchSort.BEST_MATCH,
+                    includeCollections = true,
+                )
                     .onSuccess { ytmResults.addAll(it) }
                     .onFailure { ytmError = it.message }
-                // v1.0.5: baris acara podcast dari respons search yang
-                // sama (jalur terpisah — Go engine tidak membawa baris
-                // acara). Gagal → daftar kosong, hasil lagu tetap tampil.
                 showRows = ytmApi.searchShows(q).take(3).map { row ->
                     Track(
                         id = "show:${row.browseId}",
@@ -1740,13 +1804,33 @@ fun SearchScreen(
                     )
                 }
             }
-            state.searchResults = showRows + sortSearchTracks(ytmResults, searchSort)
+            val playableResults = ytmResults.filter { it.collectionBrowseId == null }
+            val collectionResults = ytmResults.filter { it.collectionBrowseId != null }
+            state.searchResults = showRows + sortSearchTracks(playableResults, searchSort) + collectionResults
             state.searchError = when {
                 ytmResults.isNotEmpty() || showRows.isNotEmpty() -> null
                 ytmError != null -> ytmError
                 else -> null
             }
             state.searchBusy = false
+        }
+    }
+
+    fun playCollectionRow(track: Track) {
+        val browseId = track.collectionBrowseId ?: return
+        if (collectionLoading != null) return
+        collectionLoading = browseId
+        scope.launch {
+            val tracks = withContext(Dispatchers.IO) { state.fetchCollectionTracks(browseId) }
+            collectionLoading = null
+            if (tracks.isEmpty()) {
+                showToast(
+                    searchContext,
+                    "Couldn't load \"${track.title}\". Check your internet, then try again.",
+                )
+            } else {
+                state.player.playQueue(tracks, 0)
+            }
         }
     }
 
@@ -1757,11 +1841,6 @@ fun SearchScreen(
         }
     }
 
-    // Pencarian HIDUP: mengetik langsung mencari setelah jeda
-    // singkat. Query kosong mengosongkan hasil (kembali ke browse).
-    // Ganti urutan (v1.0.3) menjalankan ulang pencarian yang sama.
-    // Link yang ditempel menunggu Enter — tidak dicari sebagai teks
-    // dan tidak auto-play (openPastedLink hanya dari doSearch/Enter).
     LaunchedEffect(query, searchSort) {
         if (query.isBlank()) {
             searchJob?.cancel()
@@ -1781,9 +1860,6 @@ fun SearchScreen(
         }
     }
 
-    // Saran ketikan (v1.0.3): debounce 300ms, jalur suggest YTM
-    // signed-out; hasil basi (query sudah berubah) dibuang.
-    // Link / query terlalu pendek = tidak ada saran.
     LaunchedEffect(query) {
         val q = query.trim()
         if (q.length < 2 || parseYtmLink(q) != YtmLinkResult.Invalid || q.contains("://")) {
@@ -1797,8 +1873,6 @@ fun SearchScreen(
         }
     }
 
-    // v1.10.33: halaman genre — pola yang sama dengan sub-halaman
-    // Explore: return dini, Back kembali ke Browse.
     val currentGenreTarget = genreTarget
     if (currentGenreTarget != null) {
         GenrePage(
@@ -1819,8 +1893,6 @@ fun SearchScreen(
         return
     }
 
-    // v1.10.18: sub-halaman Explore — return dini, Back kembali
-    // ke Browse (pola yang sama dengan halaman genre di atas).
     var subPage by remember { mutableStateOf<ExploreDestination?>(null) }
     BackHandler(enabled = subPage != null) { subPage = null }
     LaunchedEffect(subPage) {
@@ -1872,7 +1944,6 @@ fun SearchScreen(
     } else {
         browseTracks
     }
-    // v1.10.21: multi-select hasil Cari/Browse.
     val searchSelection = rememberSelectionState()
     var searchBulkSave by remember { mutableStateOf<List<Track>?>(null) }
     val searchJamState by state.jam.uiState.collectAsState()
@@ -1899,10 +1970,8 @@ fun SearchScreen(
             .fillMaxSize()
             .imePadding(),
         state = searchListState,
-        // v1.10.7: ruang napas bawah pengaman (lihat HomeScreen).
         contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 8.dp),
     ) {
-        // v1.10.21: bar aksi multi-select menempel di atas daftar.
         stickyHeader {
             if (searchSelection.modeActive) {
                 SelectionActionBar(
@@ -1939,7 +2008,6 @@ fun SearchScreen(
         }
         item {
             Column(Modifier.padding(horizontal = ContentMargin, vertical = 8.dp)) {
-                // v1.10.1: tombol Back di kiri atas.
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     ArusBackButton(onClick = onBack)
                 }
@@ -1948,8 +2016,6 @@ fun SearchScreen(
                     value = query,
                     onValueChange = { query = it },
                     onSearchSubmit = {
-                        // Enter: catat (bukan link), sembunyikan
-                        // saran, jalankan pencarian/link sekarang.
                         recordSearch(query)
                         suggestions = emptyList()
                         doSearch()
@@ -1957,10 +2023,6 @@ fun SearchScreen(
                 )
             }
         }
-        // Saran ketikan (v1.0.3): daftar di bawah kolom cari —
-        // ketuk saran lagu = langsung putar (pola pending-link),
-        // ketuk saran query = cari query itu. Sembunyi saat
-        // submit/clear (query kosong / suggestions dikosongkan).
         if (query.isNotBlank() && suggestions.isNotEmpty()) {
             item {
                 Column(
@@ -2015,8 +2077,6 @@ fun SearchScreen(
                 }
             }
         }
-        // Riwayat pencarian (v1.10.16): hanya saat query kosong
-        // (mode Browse) dan ada yang tercatat — chip tap = cari lagi.
         if (query.isBlank() && recentSearches.isNotEmpty()) {
             item {
                 Column(
@@ -2097,15 +2157,11 @@ fun SearchScreen(
                 }
             }
         }
-        // Baris tile Explore (v1.10.18) — hanya saat tidak mencari.
         if (!searching) {
             item {
                 ExploreTilesRow(onSelect = { subPage = it })
             }
         }
-        // Seksi Browse (header + grid genre, v1.10.33) — v1.10.38:
-        // disembunyikan seluruhnya saat hasil pencarian tampil;
-        // kembali saat query dikosongkan. Tidak ada celah tersisa.
         if (!searching) {
             item {
                 Row(
@@ -2146,8 +2202,6 @@ fun SearchScreen(
                 }
             }
             item {
-                // v1.10.33: ciut = 4 genre pertama (2×2, tile 1:1);
-                // View all = semua kategori. Layout tile tidak berubah.
                 val shownGenres = if (genresExpanded) BROWSE_CATEGORIES
                     else BROWSE_CATEGORIES.take(4)
                 Column(Modifier.padding(horizontal = ContentMargin)) {
@@ -2178,9 +2232,6 @@ fun SearchScreen(
                 }
             }
         }
-        // Seksi Popular now + Trending (v1.10.6; v1.10.25: feed
-        // Indonesia yang sama dengan Beranda, gl=ID/hl=id) —
-        // hanya tampil saat tidak sedang mencari.
         if (!searching) {
             item {
                 BrowseSongRail(
@@ -2201,9 +2252,6 @@ fun SearchScreen(
                 )
             }
         }
-        // Urutan hasil (v1.0.3): hanya saat sedang mencari — ganti
-        // urutan menjalankan ulang pencarian yang sama (lihat
-        // LaunchedEffect di atas). Best match = urutan server.
         if (searching) {
             item {
                 LazyRow(
@@ -2286,18 +2334,15 @@ fun SearchScreen(
         }
         itemsIndexed(displayTracks, key = { i, (t, _) -> t.id + "#" + i }) { index, (track, sources) ->
             val searchKey = selectionKey("search", displayKeys[index])
-            // v1.0.5: baris acara BUKAN lagu — ketuk membuka halaman
-            // acara, tanpa masuk antrean/seleksi/sheet lagu.
             val isShowRow = track.id.startsWith("show:") &&
                 track.podcastShowBrowseId != null
+            val isCollectionRow = track.collectionBrowseId != null
             TrackRow(
-                chartNumber = if (isShowRow) null else index + 1,
+                chartNumber = if (isShowRow || isCollectionRow) null else index + 1,
                 track = track,
                 durations = state.durations,
                 sources = sources,
-                // v1.0.3: hitungan hanya di hasil Cari (data nyata
-                // dari respons — lihat TrackRow.showPlayCount).
-                showPlayCount = searching && !isShowRow,
+                showPlayCount = searching && !isShowRow && !isCollectionRow,
                 onClick = {
                     if (isShowRow) {
                         if (searching) recordSearch(query)
@@ -2305,15 +2350,21 @@ fun SearchScreen(
                             track.podcastShowBrowseId!!,
                             track.podcastShowTitle ?: track.title,
                         )
+                    } else if (isCollectionRow) {
+                        if (searching) recordSearch(query)
+                        if (track.collectionKind == "artist") {
+                            onOpenArtist?.invoke(track.title, track.collectionBrowseId)
+                        } else {
+                            playCollectionRow(track)
+                        }
                     } else if (searchSelection.modeActive) searchSelection.toggle(searchKey)
                     else {
-                        // Ketuk hasil = pencarian itu dipakai: catat.
                         if (searching) recordSearch(query)
                         state.player.playTrack(track)
                     }
                 },
                 onLongClick = {
-                    if (!isShowRow) {
+                    if (!isShowRow && !isCollectionRow) {
                         if (searchSelection.modeActive) searchSelection.toggle(searchKey)
                         else searchSelection.enter(searchKey)
                     }
@@ -2323,7 +2374,7 @@ fun SearchScreen(
                 selected = searchSelection.isSelected(searchKey),
                 animateIn = index < 8,
                 index = index,
-                trailing = if (isShowRow) null else {
+                trailing = if (isShowRow || isCollectionRow) null else {
                     {
                         IconButton(onClick = { sheetTrack = track }) {
                             Icon(
@@ -2365,7 +2416,6 @@ fun SearchScreen(
         )
     }
 
-    // v1.10.21: sheet simpan banyak lagu — menutup sheet keluar mode.
     searchBulkSave?.let { bulkTracks ->
         SaveTracksToPlaylistSheet(
             tracks = bulkTracks,
@@ -2378,9 +2428,7 @@ fun SearchScreen(
     }
 }
 
-// ---- Sub-halaman Explore (v1.10.18) ---------------------------------------
 
-/** Baris 3 tile Explore di Browse (ikon digambar dari warna + panah, tanpa aset). */
 @Composable
 private fun ExploreTilesRow(onSelect: (ExploreDestination) -> Unit) {
     Column(
@@ -2446,7 +2494,6 @@ private fun ExploreTilesRow(onSelect: (ExploreDestination) -> Unit) {
     }
 }
 
-/** Satu baris berperingkat Charts (rank + artwork + judul + artis). */
 @Composable
 private fun RankedTrackRow(
     ranked: RankedTrack,
@@ -2495,7 +2542,6 @@ private fun RankedTrackRow(
     }
 }
 
-/** Satu baris artis berperingkat (ketuk → profil artis). */
 @Composable
 private fun RankedArtistRow(
     ranked: RankedArtist,
@@ -2555,14 +2601,6 @@ private fun RankedArtistRow(
     }
 }
 
-/**
- * Sub-halaman Charts: chip region Indonesia/Global (jalur Kotlin yang
- * dipaksa supaya gl/hl benar-benar mengubah hasil) + seksi Trending
- * 20 / Daily Top / Top artists. PROVENANCE JUJUR tampil di UI:
- * tidak ada endpoint chart resmi — dibangun dari pencarian
- * trending/top. "Daily Top" tanpa angka 100: satu halaman search
- * hanya mengembalikan ~20 hasil, mengklaim 100 baris = karangan.
- */
 @Composable
 private fun ChartsPage(
     state: SonaraState,
@@ -2698,7 +2736,6 @@ private fun ChartsPage(
     }
 }
 
-/** Sub-halaman Moods & genres: grid 2 kolom berkelompok (label = query). */
 @Composable
 private fun MoodsGenresPage(
     onBack: () -> Unit,
@@ -2755,10 +2792,6 @@ private fun MoodsGenresPage(
                                 .clickable { onSelectCategory(tile) },
                             contentAlignment = Alignment.CenterStart,
                         ) {
-                            // v1.10.39: scrim yang SAMA dengan tile
-                            // artwork (10.34) — label putih di atas
-                            // warna terang (Jazz, Electronic) tak
-                            // terbaca tanpa ini (harness139 §A2).
                             Box(
                                 Modifier
                                     .fillMaxSize()
@@ -2797,15 +2830,6 @@ private fun MoodsGenresPage(
     }
 }
 
-/**
- * Halaman genre khusus (v1.10.33): seperti halaman genre YouTube
- * Music — header + seksi Songs, Featured playlists, Community
- * playlists, Music videos, Albums dalam satu guliran. Semua data
- * REAL (browse kategori GenreApi, atau komposisi fallback search
- * yang hanya menampilkan seksi yang datanya ada). Ketuk playlist/
- * album = putar isi koleksinya; ketuk video = putar audionya.
- * Back kembali ke Browse (ditangani SearchScreen).
- */
 @Composable
 private fun GenrePage(
     state: SonaraState,
@@ -2881,8 +2905,6 @@ private fun GenrePage(
                     Modifier.fillMaxSize(),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 8.dp),
                 ) {
-                    // Header: artwork genre + scrim + judul (pola tile),
-                    // atau judul teks bila tidak ada artwork.
                     item {
                         if (!artworkUrl.isNullOrBlank()) {
                             Box(
@@ -3059,7 +3081,6 @@ private fun GenrePage(
     }
 }
 
-/** Rel horizontal kartu twoRow (playlist/video/album) halaman genre. */
 @Composable
 private fun GenreCardRail(
     cards: List<GenreApi.GenreCardItem>,
@@ -3082,7 +3103,6 @@ private fun GenreCardRail(
     }
 }
 
-/** Kartu twoRow: artwork 1:1 + judul + subtitle (pola rel poster). */
 @Composable
 private fun GenreCard(
     card: GenreApi.GenreCardItem,
@@ -3134,12 +3154,6 @@ private fun GenreCard(
     }
 }
 
-/**
- * Sub-halaman New releases: kartu "New Release Mix" + poster row
- * "Albums & singles" (TANPA label tipe — API tidak mengembalikan
- * tipe) + baris "Music videos" yang memutar AUDIO normal (mode
- * Video dihapus di v1.10.18).
- */
 @Composable
 private fun NewReleasesPage(
     state: SonaraState,
@@ -3150,7 +3164,6 @@ private fun NewReleasesPage(
     onMenu: (Track) -> Unit,
 ) {
     val releases = state.sectionNewReleases
-    // v1.10.21: multi-select daftar "Music videos" di halaman ini.
     val releasesContext = LocalContext.current
     val releasesSelection = rememberSelectionState()
     var releasesBulkSave by remember { mutableStateOf<List<Track>?>(null) }

@@ -74,21 +74,8 @@ import com.sonara.app.data.mergeTracks
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Target halaman profil artis: nama + browseId bila diketahui. */
 data class ArtistTarget(val name: String, val browseId: String?)
 
-/**
- * Halaman profil artis (v1.10.18) — masuk back-stack yang sudah ada.
- *
- * Semua konten dari API InnerTube (endpoint /browse, jalur yang sama
- * dengan lirik): header nama + artwork HANYA bila API mengembalikan,
- * Top songs (bisa diputar), Albums & singles (label Album/Single/EP
- * HANYA bila subtitle API benar-benar menyebutkannya), About
- * (teks verbatim bila ada), Similar artists (ketuk → profilnya).
- * TIDAK ADA angka apa pun (subscriber/play count tidak ditampilkan).
- * Bila browseId tidak bisa di-resolve, halaman menjadi halaman hasil
- * pencarian dengan label jujur — BUKAN profil palsu.
- */
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
 fun ArtistProfileScreen(
@@ -99,7 +86,6 @@ fun ArtistProfileScreen(
     onOpenSearch: (String?) -> Unit,
     onOpenArtist: (String, String?) -> Unit,
 ) {
-    // v1.10.21: Back keluar mode seleksi dulu, baru halaman.
     val artistContext = LocalContext.current
     val artistSelection = rememberSelectionState()
     var artistBulkSave by remember { mutableStateOf<List<Track>?>(null) }
@@ -170,9 +156,6 @@ fun ArtistProfileScreen(
             }
             else -> {
                 val p = profile!!
-                // v1.10.21: daftar + kunci seleksi dihitung sekali
-                // di sini (bukan di dalam item) supaya bar aksi
-                // stickyHeader bisa mengumpulkan yang terpilih.
                 val songsMerged = mergeTracks(p.searchTracks)
                 val topMerged = mergeTracks(
                     p.topSongs.map { r ->
@@ -244,8 +227,6 @@ fun ArtistProfileScreen(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            // v1.10.21: Follow/Unfollow — lokal saja,
-                            // tidak disinkron (cakupan sync tak berubah).
                             val followKeyVal = followKey(
                                 p.name,
                                 p.browseId.ifBlank { null },
@@ -280,7 +261,6 @@ fun ArtistProfileScreen(
                         }
                     }
                     if (p.isSearchFallback) {
-                        // Fallback jujur: daftar lagu hasil pencarian.
                         val merged = songsMerged
                         if (merged.isEmpty()) {
                             item {
@@ -331,7 +311,6 @@ fun ArtistProfileScreen(
                             }
                         }
                     } else {
-                        // ---- Top songs ----
                         if (p.topSongs.isNotEmpty()) {
                             item {
                                 SectionHeader(
@@ -374,7 +353,6 @@ fun ArtistProfileScreen(
                                 )
                             }
                         }
-                        // ---- Albums & singles ----
                         if (p.albums.isNotEmpty()) {
                             item {
                                 SectionHeader(
@@ -395,9 +373,6 @@ fun ArtistProfileScreen(
                                             Modifier
                                                 .width(140.dp)
                                                 .clickable {
-                                                    // Album belum punya halaman
-                                                    // sendiri — ketuk mencari
-                                                    // judul album itu (nyata).
                                                     onOpenSearch(album.title)
                                                 },
                                         ) {
@@ -436,9 +411,6 @@ fun ArtistProfileScreen(
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                             Text(
-                                                // Label tipe HANYA bila API
-                                                // menyebutkannya; subtitle
-                                                // apa adanya (mis. tahun).
                                                 if (album.kindLabel.isNotEmpty()) {
                                                     "${album.kindLabel} • ${album.subtitle}"
                                                 } else {
@@ -455,7 +427,6 @@ fun ArtistProfileScreen(
                                 Spacer(Modifier.height(Spacing.md))
                             }
                         }
-                        // ---- About ----
                         if (!p.aboutText.isNullOrBlank()) {
                             item {
                                 SectionHeader(title = "About", rightText = "ARTIST PAGE")
@@ -474,7 +445,6 @@ fun ArtistProfileScreen(
                                 Spacer(Modifier.height(Spacing.md))
                             }
                         }
-                        // ---- Similar artists ----
                         if (p.similarArtists.isNotEmpty()) {
                             item {
                                 SectionHeader(
@@ -538,8 +508,6 @@ fun ArtistProfileScreen(
                                 }
                             }
                         }
-                        // Profil kosong total (browse berhasil tapi
-                        // semua seksi kosong) → empty state jujur.
                         if (p.topSongs.isEmpty() && p.albums.isEmpty() &&
                             p.aboutText.isNullOrBlank() && p.similarArtists.isEmpty()
                         ) {
@@ -567,7 +535,6 @@ fun ArtistProfileScreen(
         )
     }
 
-    // v1.10.21: sheet simpan banyak lagu — menutup sheet keluar mode.
     artistBulkSave?.let { bulkTracks ->
         SaveTracksToPlaylistSheet(
             tracks = bulkTracks,
@@ -580,7 +547,6 @@ fun ArtistProfileScreen(
     }
 }
 
-/** Lagu terpilih di dua daftar profil artis (Songs + Top songs). */
 private fun artistSelectedTracks(
     selection: com.sonara.app.ui.SelectionState,
     songsMerged: List<Pair<Track, Set<com.sonara.app.data.Source>>>,
@@ -598,7 +564,6 @@ private fun artistSelectedTracks(
     return out
 }
 
-/** Avatar artis: foto API bila ada, inisial bila tidak. */
 @Composable
 private fun ArtistAvatar(imageUrl: String?, name: String) {
     if (!imageUrl.isNullOrBlank()) {

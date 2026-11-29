@@ -38,6 +38,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ripple
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -54,7 +55,10 @@ import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -124,51 +128,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Warna sheet ARUS v1.10.4 — kertas hangat + tinta + aksen oranye (token Theme.kt). */
 private val SheetBg: Color @Composable get() = PaperBg
 private val SheetSurface: Color @Composable get() = SegmentBg
 private val SheetText: Color @Composable get() = InkBlack
 private val SheetMuted: Color @Composable get() = InkMuted
 
-/**
- * Warna sheet menu lagu GELAP MENEMPEL v1.10.11 — mengikuti pola
- * referensi (permukaan gelap + teks/ikon terang), dengan token
- * ARUS sendiri: latar hitam hangat, tile abu gelap, teks sekunder
- * krem, aksen tetap BurntOrange. TIDAK menyalin aset/branding
- * YouTube Music; hanya polanya (menempel, gelap) yang dipakai.
- */
 private val DarkSheetBg = Color(0xFF211D19)
 private val DarkSheetTile = Color(0xFF37322C)
 private val DarkSheetText = Color(0xFFFFFFFF)
 private val DarkSheetMuted = Color(0xFFD8C9B8)
 private val DarkSheetDivider = Color.White.copy(alpha = 0.12f)
 
-// v1.10.6: TIDAK ADA lagi angka angkat tetap. Perbaikan v1.10.4
-// (216dp) ternyata menghitung ganda: Scaffold SUDAH mencadangkan
-// chrome bawah lewat content padding di SEMUA call site, sementara
-// sheet adalah overlay root-level — padding 216dp justru mendorong
-// kartu ke atas sampai tinggi efektifnya tinggal ~429-471dp untuk
-// konten ~736dp, dan urutan modifier yang salah (clip/background
-// DI DALAM scroll) membuat baris bawah terpotong visual. Kini
-// tinggi sheet dibatasi fraksi tinggi layar yang terlihat dan
-// clearance bawah hanya inset navigation bar + napas 12dp.
 
-/**
- * Kerangka bottom sheet ARUS: latar redup (ketuk = tutup) + kartu
- * bawah yang naik dengan slide-up. Keluarnya juga beranimasi
- * sebelum [onDismiss] dipanggil.
- *
- * Polish v1.5: handle atas bisa diseret ke bawah untuk menutup
- * (seret > 90dp = tutup, kurang dari itu = kembali membal); isi
- * terangkat di atas navigation bar; konten bisa di-scroll seperti
- * biasa tanpa berebut gesture dengan handle.
- *
- * v1.10.6: tinggi maks = tinggi layar terlihat - 24dp (fraksi,
- * bukan angka tetap); clearance bawah = inset navigation bar +
- * 12dp di luar kartu; clip + background SEBELUM verticalScroll
- * supaya kartu terpotong rapi dan seluruh isi bisa di-scroll
- * sampai baris terakhir ("Go to artist") + padding bawahnya.
- */
 @Composable
 fun ArusBottomSheet(
     onDismiss: () -> Unit,
@@ -179,10 +150,6 @@ fun ArusBottomSheet(
     fun requestDismiss() {
         visible = false
     }
-    // v1.10.1: Back sistem saat sheet terbuka menutup sheet dulu
-    // (sheet ini overlay, bukan Dialog — BackHandler root tidak
-    // menjangkaunya). Handler ini lebih dalam dari handler root
-    // sehingga diprioritaskan saat sheet sedang tampil.
     BackHandler(enabled = visible) { requestDismiss() }
     LaunchedEffect(visible) {
         if (!visible) {
@@ -190,7 +157,6 @@ fun ArusBottomSheet(
             onDismiss()
         }
     }
-    // Seret handle: offset dikembalikan membal kalau tidak sampai ambang.
     var dragY by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     var dragging by remember { mutableStateOf(false) }
     val sheetOffset by animateFloatAsState(
@@ -204,21 +170,12 @@ fun ArusBottomSheet(
     val density = androidx.compose.ui.platform.LocalDensity.current
     val dismissThresholdPx = with(density) { 90.dp.toPx() }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        // Tinggi maks: fraksi tinggi layar yang terlihat - napas
-        // atas 24dp; lantai 240dp supaya layar sangat pendek tetap
-        // menampilkan sebagian isi yang bisa di-scroll sampai habis.
         val maxSheetHeight = (maxHeight - 24.dp).coerceAtLeast(240.dp)
         AnimatedVisibility(
             visible = visible,
             enter = fadeIn(tween(Motion.mediumMs)),
             exit = fadeOut(tween(Motion.mediumMs)),
         ) {
-            // v1.10.40: scrim HARUS buram penuh (opaque). Dengan alpha
-            // 0.55, teks terang layar di baliknya (mis. tombol "Select"
-            // di atas panel UP NEXT) tetap terbaca lewat celah atas
-            // 24dp / bawah di luar kartu — persis laporan user.
-            // Kartu sheet sendiri tidak berubah (tinggi, handle,
-            // padding, SheetBg sama).
             Box(
                 Modifier
                     .fillMaxSize()
@@ -244,8 +201,6 @@ fun ArusBottomSheet(
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = Spacing.lg, vertical = Spacing.md),
             ) {
-                // Handle seret — area sentuh 28dp, hanya bagian ini
-                // yang menangkap gesture vertikal (isi tetap scroll).
                 Box(
                     Modifier
                         .fillMaxWidth()
@@ -275,9 +230,6 @@ fun ArusBottomSheet(
                     )
                 }
                 Spacer(Modifier.height(Spacing.sm))
-                // v1.10.1: tombol Back terlihat di sheet (Back = tutup
-                // sheet), di bawah handle seret. v1.10.4: varian
-                // terang (sheet kini kertas hangat, bukan gelap).
                 Row(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -286,36 +238,12 @@ fun ArusBottomSheet(
                 }
                 Spacer(Modifier.height(Spacing.sm))
                 content()
-                // Napas bawah di dalam area scroll — baris terakhir
-                // tidak pernah menempel di tepi bawah kartu.
                 Spacer(Modifier.height(Spacing.md))
             }
         }
     }
 }
 
-/**
- * Bottom sheet GELAP MENEMPEL v1.10.11 — HANYA untuk menu lagu
- * (TrackActionSheet). Sheet lain (SaveToPlaylistSheet, CommentsPanel)
- * tetap memakai [ArusBottomSheet] dan tidak diubah.
- *
- * Kenapa Dialog, bukan overlay di dalam konten: sheet yang dirender
- * di dalam area konten Scaffold tidak pernah bisa mencapai tepi
- * bawah layar — padding Scaffold + bottom chrome (bar Jam, strip,
- * mini player, nav) selalu terlihat di bawahnya, sehingga kartu
- * tampak "melayang" (keluhan user 22 Nov 16:35). Dialog adalah
- * window tersendiri di atas segalanya: sheet menempel edge-to-edge
- * (lebar penuh, tanpa margin), bawahnya menyentuh tepi bawah
- * layar dan MENUTUPI bottom chrome selama terbuka. Area gesture
- * bar sistem ditangani sebagai padding DI DALAM sheet (bukan celah
- * di bawahnya), jadi tidak ada garis terang di bawah kartu.
- *
- * Perilaku sama dengan [ArusBottomSheet]: latar buram penuh (ketuk =
- * tutup), slide-up + fade, handle seret ke bawah untuk menutup,
- * konten scroll internal di layar pendek (tidak ada aksi terpotong),
- * Back sistem menutup sheet (Dialog onDismissRequest → tutup
- * beranimasi, bukan hilang mendadak).
- */
 @Composable
 private fun DockedDarkSheet(
     onDismiss: () -> Unit,
@@ -355,18 +283,12 @@ private fun DockedDarkSheet(
             Modifier.fillMaxSize(),
             contentAlignment = Alignment.BottomCenter,
         ) {
-            // Tinggi maks = tinggi jendela - napas atas 24dp; lantai
-            // 240dp supaya layar sangat pendek tetap menampilkan
-            // sebagian isi yang bisa di-scroll sampai habis.
             val maxSheetHeight = (maxHeight - 24.dp).coerceAtLeast(240.dp)
             AnimatedVisibility(
                 visible = visible,
                 enter = fadeIn(tween(Motion.mediumMs)),
                 exit = fadeOut(tween(Motion.mediumMs)),
             ) {
-                // v1.10.40: scrim HARUS buram penuh (opaque) — sama
-                // seperti ArusBottomSheet; dengan 0.55, teks layar di
-                // baliknya tembus lewat celah atas 24dp.
                 Box(
                     Modifier
                         .fillMaxSize()
@@ -380,9 +302,6 @@ private fun DockedDarkSheet(
                 exit = slideOutVertically(tween(Motion.mediumMs)) { it } + fadeOut(tween(Motion.mediumMs)),
                 modifier = Modifier.align(Alignment.BottomCenter),
             ) {
-                // Lebar penuh di HP; di layar lebar (tablet) dibatasi
-                // 720dp terpusat seperti konten root (lihat SonaraApp).
-                // TIDAK ADA margin horizontal/bawah: kartu menempel.
                 Box(
                     Modifier
                         .fillMaxWidth()
@@ -396,14 +315,9 @@ private fun DockedDarkSheet(
                             .fillMaxWidth()
                             .heightIn(max = maxSheetHeight)
                             .verticalScroll(rememberScrollState())
-                            // Inset navigation bar DI DALAM sheet:
-                            // area gesture bar tetap warna sheet,
-                            // bukan celah di bawah kartu.
                             .navigationBarsPadding()
                             .padding(horizontal = Spacing.lg, vertical = Spacing.md),
                     ) {
-                        // Handle seret — area sentuh 28dp, hanya
-                        // bagian ini yang menangkap gesture vertikal.
                         Box(
                             Modifier
                                 .fillMaxWidth()
@@ -433,8 +347,6 @@ private fun DockedDarkSheet(
                             )
                         }
                         content()
-                        // Napas bawah di dalam area scroll — baris
-                        // terakhir tidak menempel di tepi bawah kartu.
                         Spacer(Modifier.height(Spacing.md))
                     }
                 }
@@ -446,34 +358,22 @@ private fun DockedDarkSheet(
 private fun shareTrack(context: android.content.Context, track: Track) {
     val send = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
-        // v1.10.4: teks share membawa link YouTube Music asli lagu
-        // itu (dari videoId) + atribusi; tanpa videoId (lagu lokal)
-        // fallback ke teks seperti sebelumnya, tanpa link karangan.
         putExtra(Intent.EXTRA_TEXT, shareTextFor(track))
     }
     context.startActivity(Intent.createChooser(send, "Share song"))
 }
 
-/**
- * Sheet menu lagu ala referensi YTM: header lagu + like + X, 3 tile
- * (Play next / Save to playlist / Share), lalu 8 aksi. Semua tombol
- * berperilaku NYATA (atau toast jujur bila belum didukung) — tidak ada
- * tombol mati.
- */
 @Composable
 fun TrackActionSheet(
     track: Track,
     state: SonaraState,
     onDismiss: () -> Unit,
     onOpenSearch: (String) -> Unit,
-    /** Buka profil artis (v1.10.18). Null = fallback cari nama artis. */
     onOpenArtist: ((String, String?) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val downloads = remember { Downloads(context, state.store.audioQuality) }
-    // Durasi tampil (v1.10.31): bawaan track bila ada, else cache
-    // lookupVideo — sheet dibuka = baris "terlihat", jadi minta di sini.
     val durationCache by state.durations.cache.collectAsState()
     val shownDurationMs = track.durationMs.takeIf { it > 0 }
         ?: (durationCache[track.youtubeVideoId] ?: 0L)
@@ -481,18 +381,16 @@ fun TrackActionSheet(
     LaunchedEffect(track.youtubeVideoId) {
         if (track.durationMs <= 0) state.durations.request(track.youtubeVideoId)
     }
+    var hiddenUndoArtist by remember(track.id) { mutableStateOf<String?>(null) }
     var showSaveSheet by remember { mutableStateOf(false) }
     var showCredits by remember { mutableStateOf(false) }
     var showTrackInfo by remember { mutableStateOf(false) }
-    // v1.0.5: dialog kecepatan + segarkan label played setelah toggle.
     var showSpeedDialog by remember { mutableStateOf(false) }
     val userRate by state.player.userPlaybackRate.collectAsState()
     var playedTick by remember(track.id) { mutableStateOf(0) }
     var liked by remember(track.id) { mutableStateOf(state.store.isLiked(track.id)) }
     val canDownload = track.source == com.sonara.app.data.Source.YOUTUBE_MUSIC &&
         track.youtubeVideoId != null
-    // v1.0.6: status unduhan dari DownloadManager — progres/jeda/
-    // lanjut terlihat di tampilan Offline Koleksi.
     val downloadTasks by DownloadManager.tasks.collectAsState()
     LaunchedEffect(Unit) { DownloadManager.ensureLoaded(context) }
     val downloadTask = track.youtubeVideoId?.let { id ->
@@ -507,20 +405,12 @@ fun TrackActionSheet(
         downloadTask?.state == DownloadTaskState.FAILED -> "Download failed — retry"
         else -> "Download"
     }
-    // v1.10.11: gate opsi "Add to Jam queue" — sesi Jam yang
-    // BENAR-BENAR hidup (aktif + kode tampil), definisi yang sama
-    // dengan sessionAlive di dialog Jam (v1.10.8). Tanpa sesi aktif,
-    // opsi tidak ditampilkan sama sekali (tanpa entri mati).
     val jamState by state.jam.uiState.collectAsState()
     val jamAlive = jamState.active && jamState.code.isNotEmpty()
 
     fun close() = onDismiss()
 
-    // v1.10.11: sheet gelap menempel (DockedDarkSheet) — bukan lagi
-    // kartu mengambang ArusBottomSheet. Aksi-aksinya TETAP SAMA
-    // PERSIS; hanya presentasi yang berubah.
     DockedDarkSheet(onDismiss = onDismiss) {
-        // ---- Header lagu ----
         Row(verticalAlignment = Alignment.CenterVertically) {
             CoverArt(track = track, size = 48.dp, corner = Corners.small, letterSize = 18.sp)
             Spacer(Modifier.width(Spacing.md))
@@ -534,7 +424,6 @@ fun TrackActionSheet(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    // v1.10.19: artis kosong → durasi saja.
                     run {
                         val a = displayArtist(track.artist)
                         if (a.isNotBlank()) "$a • $shownDuration" else shownDuration
@@ -560,7 +449,6 @@ fun TrackActionSheet(
             }
         }
         Spacer(Modifier.height(Spacing.md))
-        // Pembatas seperti referensi: header, garis tipis, lalu tile.
         Box(
             Modifier
                 .fillMaxWidth()
@@ -569,7 +457,6 @@ fun TrackActionSheet(
         )
         Spacer(Modifier.height(Spacing.lg))
 
-        // ---- 3 tile besar ----
         Row(Modifier.fillMaxWidth()) {
             SheetTile(
                 icon = Icons.Filled.QueueMusic,
@@ -601,15 +488,12 @@ fun TrackActionSheet(
         }
         Spacer(Modifier.height(Spacing.md))
 
-        // ---- 8 aksi ----
         Column(Modifier.fillMaxWidth()) {
             SheetAction(
                 icon = Icons.Filled.Radio,
                 label = "Start mix",
                 onClick = {
                     scope.launch {
-                        // v1.10.19: tanpa artis yang bisa dipakai, jangan
-                        // cari mix dari label tipe ("Video").
                         if (!isUsableArtist(track.artist)) {
                             showToast(context, "No mix found")
                             close()
@@ -641,13 +525,66 @@ fun TrackActionSheet(
                     close()
                 },
             )
-            // v1.0.3: "Start radio" — lagu-lagu seperti lagu ini,
-            // disimpan TERPISAH dari antrean user (seksi Radio di
-            // layar detail); lagu user selalu menang. NON-Jam saja:
-            // selama sesi Jam, antrean milik sesi (aksi disembunyikan
-            // — sama seperti "Add to Jam queue" di atas yang hanya
-            // muncul saat sesi hidup, dibalik). Tanpa videoId (lagu
-            // lokal) radio tidak bisa dimulai — aksi disembunyikan.
+            SheetAction(
+                icon = Icons.Filled.VisibilityOff,
+                label = "Show less like this",
+                onClick = {
+                    state.store.setNotInterested(track, true)
+                    state.bumpTasteVersion()
+                    showToast(context, "We'll show less like this")
+                    close()
+                },
+            )
+            val artistName = displayArtist(track.artist)
+            if (isUsableArtist(track.artist)) {
+                SheetAction(
+                    icon = Icons.Filled.Block,
+                    label = "Hide artist",
+                    onClick = {
+                        state.store.setHiddenArtist(artistName, true)
+                        state.bumpTasteVersion()
+                        hiddenUndoArtist = artistName
+                        showToast(context, "Artist hidden")
+                    },
+                )
+                if (hiddenUndoArtist != null) {
+                    SheetAction(
+                        icon = Icons.AutoMirrored.Filled.Undo,
+                        label = "Undo — show $artistName again",
+                        onClick = {
+                            state.store.setHiddenArtist(hiddenUndoArtist!!, false)
+                            state.bumpTasteVersion()
+                            hiddenUndoArtist = null
+                            showToast(context, "$artistName is visible again")
+                        },
+                    )
+                }
+            }
+            if (!jamAlive && track.youtubeVideoId != null) {
+                SheetAction(
+                    icon = Icons.Filled.Favorite,
+                    label = "More like this",
+                    onClick = {
+                        state.player.startRadioWithArtistBoost(track)
+                        showToast(context, "More like this: $artistName")
+                        close()
+                    },
+                )
+            }
+            SheetAction(
+                icon = Icons.Filled.RemoveCircleOutline,
+                label = "Don't count this play",
+                onClick = {
+                    val removed = state.store.removePlayForTrack(track.id)
+                    state.bumpTasteVersion()
+                    showToast(
+                        context,
+                        if (removed) "This play won't count"
+                        else "No play recorded for this song",
+                    )
+                    close()
+                },
+            )
             if (!jamAlive && track.youtubeVideoId != null) {
                 SheetAction(
                     icon = Icons.Filled.Podcasts,
@@ -659,14 +596,6 @@ fun TrackActionSheet(
                     },
                 )
             }
-            // v1.10.11: "Add to Jam queue" — tepat setelah "Add to
-            // queue", HANYA saat sesi Jam aktif. Memakai jalur tulis
-            // antrean sesi yang SAMA dengan tombol + di dialog Jam
-            // (RTDB queue push via addTrackToQueue — host maupun
-            // tamu boleh menambah); penjagaan jujurnya ada di jalur
-            // itu (sesi ternyata mati → pesan jujur, bukan diam).
-            // Umpan balik toast berasal dari jalur yang sama
-            // ("Added to the Jam queue.").
             if (jamAlive) {
                 SheetAction(
                     icon = Icons.Filled.GroupAdd,
@@ -679,9 +608,6 @@ fun TrackActionSheet(
                     },
                 )
             }
-            // v1.0.5: kecepatan putar — disembunyikan saat sesi Jam
-            // (drift Jam yang memiliki rate). Membuka dialog yang sama
-            // dengan layar detail + Settings; sheet tetap di bawahnya.
             if (!jamAlive) {
                 SheetAction(
                     icon = Icons.Filled.Speed,
@@ -689,9 +615,6 @@ fun TrackActionSheet(
                     onClick = { showSpeedDialog = true },
                 )
             }
-            // v1.0.5: tandai played — episode podcast / konten panjang
-            // saja (durasi tampil ≥ 10 mnt). Lokal; played dikeluarkan
-            // dari Keep listening, un-mark mengembalikannya.
             if (track.isPodcastEpisode || shownDurationMs >= 600_000L) {
                 val played = playedTick.let { state.store.isEpisodePlayed(track.id) }
                 SheetAction(
@@ -762,7 +685,6 @@ fun TrackActionSheet(
                 icon = Icons.Filled.Album,
                 label = "Go to album",
                 onClick = {
-                    // v1.10.19: fallback artis hanya bila bisa dipakai.
                     val q = track.album.ifBlank { displayArtist(track.artist) }
                     if (q.isNotBlank()) onOpenSearch(q)
                     close()
@@ -772,8 +694,6 @@ fun TrackActionSheet(
                 icon = Icons.Filled.Person,
                 label = "Go to artist",
                 onClick = {
-                    // v1.10.19: tanpa artis yang bisa dipakai, aksi ini
-                    // tidak menavigasi ke mana pun (bukan ke "Video").
                     if (isUsableArtist(track.artist)) {
                         val usable = displayArtist(track.artist)
                         if (onOpenArtist != null) {
@@ -793,9 +713,6 @@ fun TrackActionSheet(
                 label = "View song credits",
                 onClick = { showCredits = true },
             )
-            // v1.0.3: info lagu — sumber + detail stream nyata dari
-            // jalur resolve + jejak percobaan (dialog yang sama
-            // dipakai tombol "Details" di kotak error layar detail).
             SheetAction(
                 icon = Icons.Filled.Info,
                 label = "Track info",
@@ -828,7 +745,6 @@ fun TrackActionSheet(
             text = {
                 Text(
                     "Title: ${track.title}\n" +
-                        // v1.10.19: konteks info seperti header detail.
                         "Artist: ${displayArtist(track.artist).ifBlank { "Unknown artist" }}\n" +
                         "Album: ${track.album.ifBlank { "—" }}\n" +
                         "Source: ${track.source.label}\n" +
@@ -840,7 +756,6 @@ fun TrackActionSheet(
             confirmButton = {
                 TextButton(
                     onClick = { showCredits = false },
-                    // v1.10.40: teks aksen (default primary/accentFill 1,41:1 di SENJA Light).
                     colors = sonaraTextButtonColors(),
                 ) { Text("Close") }
             },
@@ -855,7 +770,6 @@ fun TrackActionSheet(
         )
     }
 
-    // v1.0.5: dialog kecepatan putar (pilihan yang sama dengan detail).
     if (showSpeedDialog) {
         com.sonara.app.ui.SpeedDialog(
             currentRate = userRate,
@@ -868,14 +782,6 @@ fun TrackActionSheet(
     }
 }
 
-/**
- * Dialog info lagu (v1.0.3) — dipakai aksi "Track info" di sheet
- * DAN tombol "Details" di kotak error layar detail (satu sumber).
- * Semua yang tampil berasal dari data nyata: sumber + videoId dari
- * [Track], format/bitrate dari stream terpilih pemutar, dan jejak
- * langkah resolve apa adanya. Lagu yang belum diputar tidak punya
- * info stream — dikatakan apa adanya, bukan dikarang.
- */
 @Composable
 fun TrackInfoDialog(
     track: Track,
@@ -985,7 +891,6 @@ private fun SheetTile(
                 .fillMaxWidth()
                 .height(64.dp)
                 .clip(RoundedCornerShape(Corners.card))
-                // v1.10.11: tile abu gelap + ikon terang (referensi).
                 .background(DarkSheetTile)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -1032,7 +937,6 @@ private fun SheetAction(
     }
 }
 
-/** Sheet "Save to playlist" — daftar playlist lokal + buat baru. NYATA. */
 @Composable
 fun SaveToPlaylistSheet(
     track: Track,
@@ -1082,8 +986,6 @@ fun SaveToPlaylistSheet(
                                 }
                                 state.store.savePlaylists(updated)
                                 playlists = updated
-                                // v1.0.6: auto-download bila sakelar
-                                // playlist ini menyala.
                                 val auto = DownloadManager.maybeAutoDownload(
                                     context, state.store, pl.id, listOf(track),
                                 )
@@ -1115,9 +1017,6 @@ fun SaveToPlaylistSheet(
                 }
             }
             Spacer(Modifier.height(Spacing.md))
-            // Field di atas sheet kertas: border/label fokus memakai
-            // aksen teks (v1.10.40, helper) — default M3 memakai
-            // primary/accentFill yang pucat di SENJA/GETAR Light.
             OutlinedTextField(
                 value = newName,
                 onValueChange = { newName = it },
@@ -1133,9 +1032,6 @@ fun SaveToPlaylistSheet(
                     val created = Playlist(id = UUID.randomUUID().toString(), name = newName.trim())
                     val updated = playlists + created.copy(trackIds = listOf(track.id))
                     state.store.savePlaylists(updated)
-                    // v1.0.6: playlist baru = auto-download mati (default),
-                    // jadi panggilan ini selalu 0 — tetap dipanggil agar
-                    // perilaku konsisten bila default berubah.
                     val auto = DownloadManager.maybeAutoDownload(
                         context, state.store, created.id, listOf(track),
                     )
@@ -1153,14 +1049,6 @@ fun SaveToPlaylistSheet(
     }
 }
 
-/**
- * Sheet "Save to playlist" untuk BANYAK lagu (v1.10.21, aksi bulk
- * multi-select) — pola visual [SaveToPlaylistSheet] yang sama.
- * Lagu yang sudah ada di playlist dilewati (konsisten dengan sheet
- * satu lagu: tidak ada duplikat dari aksi ini); id yang sama
- * terpilih dua kali hanya ditambah sekali. Toast menghitung jujur
- * lagu yang benar-benar ditambahkan.
- */
 @Composable
 fun SaveTracksToPlaylistSheet(
     tracks: List<Track>,
@@ -1170,7 +1058,6 @@ fun SaveTracksToPlaylistSheet(
     val context = LocalContext.current
     var playlists by remember { mutableStateOf(state.store.playlists()) }
     var newName by remember { mutableStateOf("") }
-    // Id unik terpilih, urutan dijaga (duplikat antar-baris dilewati).
     val distinctIds = remember(tracks) { tracks.map { it.id }.distinct() }
 
     ArusBottomSheet(onDismiss = onDismiss) {
@@ -1213,8 +1100,6 @@ fun SaveTracksToPlaylistSheet(
                                 }
                                 state.store.savePlaylists(updated)
                                 playlists = updated
-                                // v1.0.6: auto-download lagu yang
-                                // benar-benar baru ditambahkan.
                                 val addedTracks = tracks.filter { it.id in toAdd }
                                     .distinctBy { it.id }
                                 val auto = DownloadManager.maybeAutoDownload(
@@ -1291,7 +1176,6 @@ fun SaveTracksToPlaylistSheet(
     }
 }
 
-/** Status muat panel komentar (state lokal panel, memori saja). */
 private sealed interface CommentsUiState {
     data object Loading : CommentsUiState
     data object Local : CommentsUiState
@@ -1303,7 +1187,6 @@ private sealed interface CommentsUiState {
     ) : CommentsUiState
 }
 
-/** Pesan error komentar yang ramah — JSON mentah tidak pernah sampai ke UI. */
 private fun friendlyCommentsError(message: String?): String {
     val msg = message?.trim().orEmpty()
     if (msg.isBlank() || msg.contains("{") || msg.contains("JSONException")) {
@@ -1312,15 +1195,6 @@ private fun friendlyCommentsError(message: String?): String {
     return msg
 }
 
-/**
- * Panel komentar — dibuka dari pill Comments di detail lagu.
- * Komentar YouTube Music beneran, read-only (v1.10.19): avatar,
- * @handle, waktu, teks verbatim, like-count singkatan verbatim,
- * penanda heart, balasan yang bisa dibuka. TIDAK ADA composer,
- * tombol like/balas, atau total count — posting/like/balas butuh
- * login, jadi tidak ditawarkan. Cache memori saja selama panel
- * terbuka; dibuka ulang = refetch.
- */
 @Composable
 fun CommentsPanel(
     track: Track,
@@ -1611,7 +1485,6 @@ fun CommentsPanel(
     }
 }
 
-/** Satu baris komentar: avatar + @handle + waktu + teks + meta. */
 @Composable
 private fun CommentRow(
     comment: CommentsApi.Comment,
@@ -1721,7 +1594,6 @@ private fun CommentRow(
     }
 }
 
-/** Avatar bulat: inisial @handle di bawah, foto Coil di atas bila ada. */
 @Composable
 private fun CommentAvatar(url: String?, handle: String, size: Dp) {
     Box(
@@ -1745,19 +1617,9 @@ private fun CommentAvatar(url: String?, handle: String, size: Dp) {
     }
 }
 
-/**
- * Sheet History (v1.10.18) — pill "History" di slot toggle Song/Video.
- *
- * Isi = narasi/fakta dari data NYATA saja, teks VERBATIM, tiap blok
- * berlabel jenis + sumbernya. Blok yang datanya kosong tidak dibuat;
- * bila tidak ada blok sama sekali → honest empty state. Sheet ini
- * mengikuti pola CommentsPanel (ArusBottomSheet: handle, Back,
- * scroll vertikal) — pemutaran tidak terganggu.
- */
 @Composable
 fun HistoryPanel(
     track: Track,
-    /** Null = masih memuat. */
     content: ArtistApi.HistoryContent?,
     onDismiss: () -> Unit,
 ) {

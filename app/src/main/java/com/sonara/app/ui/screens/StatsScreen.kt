@@ -2,6 +2,10 @@ package com.sonara.app.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BarChart
@@ -20,8 +25,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,6 +41,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sonara.app.data.PlayEvents
 import com.sonara.app.data.StatsCard
+import com.sonara.app.data.YearAggregatesLogic
+import com.sonara.app.data.YearCardDesign
 import com.sonara.app.data.mostPlayedArtists
 import com.sonara.app.data.mostPlayedTracks
 import com.sonara.app.ui.ArusBackButton
@@ -49,14 +60,6 @@ import com.sonara.app.ui.theme.Type
 import com.sonara.app.ui.theme.displayCased
 import kotlinx.coroutines.launch
 
-/**
- * Halaman statistik (v1.0.6): angka dari data lokal NYATA saja —
- * hitungan putar (sejak v1.10.16), peristiwa putar bertimestamp
- * (sejak v1.0.6), lagu disukai. Tanpa data = empty state jujur,
- * bukan angka karangan. "Your Year" hanya memakai peristiwa
- * tercatat tahun berjalan; putar sebelum v1.0.6 tidak bisa
- * dikaitkan ke tahun mana pun dan tidak diklaim.
- */
 @Composable
 fun StatsScreen(
     state: SonaraState,
@@ -66,12 +69,26 @@ fun StatsScreen(
     val scope = rememberCoroutineScope()
     val playCounts = remember { state.store.playCounts() }
     val likedCount = remember { state.store.likedTracks().size }
-    val events = remember { state.store.playEvents() }
+    val syncState by state.sync.uiState.collectAsState()
+    val aggregates = remember(syncState.lastSyncedAtMs, syncState.pending) {
+        state.store.yearAggregates()
+    }
     val year = PlayEvents.yearOf(System.currentTimeMillis())
-    val yearStats = remember(events, year) { PlayEvents.computeYearStats(events, year) }
+    val yearStats = remember(aggregates, year) {
+        YearAggregatesLogic.buildYearStats(aggregates, year)
+    }
+    val streak = remember(aggregates) {
+        YearAggregatesLogic.streaks(aggregates, System.currentTimeMillis())
+    }
+    val sinceLabel = remember(aggregates) { YearAggregatesLogic.sinceLabel(aggregates) }
+    val dominantPart = remember(aggregates, year) {
+        YearAggregatesLogic.dominantDayPart(aggregates, year)
+    }
+    var design by remember { mutableStateOf(state.store.yearCardDesign) }
     val totalPlays = remember(playCounts) { playCounts.sumOf { it.count } }
     val topTracks = remember(playCounts) { mostPlayedTracks(playCounts, 5) }
     val topArtists = remember(playCounts) { mostPlayedArtists(playCounts, 5) }
+    val tasteProfile = remember { state.tasteProfileNow() }
 
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -98,7 +115,7 @@ fun StatsScreen(
                 if (yearStats.hasData) {
                     IconButton(onClick = {
                         scope.launch {
-                            val ok = StatsCard.share(context, yearStats, year)
+                            val ok = StatsCard.share(context, yearStats, year, streak, design)
                             if (!ok) showToast(context, "Couldn't share the year card.")
                         }
                     }) {
@@ -111,7 +128,94 @@ fun StatsScreen(
                 }
             }
         }
-        // ---- Your Year ----
+        item {
+            StatsSectionHeader("Your taste")
+            if (!tasteProfile.hasData) {
+                Text(
+                    "No taste yet — play a few songs, like some, or follow " +
+                        "artists, and your taste will show up here. " +
+                        "Based on your last 2,000 plays on this device.",
+                    fontSize = 14.sp,
+                    color = InkMuted,
+                    modifier = Modifier.padding(horizontal = ContentMargin, vertical = 8.dp),
+                )
+            } else {
+                for (artist in tasteProfile.topArtists) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = ContentMargin, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            artist.artist,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = InkBlack,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            if (artist.plays == 1) "1 play" else "${artist.plays} plays",
+                            fontSize = 13.sp,
+                            color = InkMuted,
+                        )
+                    }
+                }
+                if (tasteProfile.clusters.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    for (cluster in tasteProfile.clusters) {
+                        Text(
+                            "Artist cluster — ${cluster.artist}" +
+                                if (cluster.topTracks.isEmpty()) "" else
+                                    ": " + cluster.topTracks.joinToString(", "),
+                            fontSize = 13.sp,
+                            color = InkMuted,
+                            modifier = Modifier.padding(horizontal = ContentMargin, vertical = 2.dp),
+                        )
+                    }
+                    Text(
+                        "Clusters group an artist with its most-played songs. " +
+                            "SONARA does not detect genres.",
+                        fontSize = 13.sp,
+                        color = InkMuted,
+                        modifier = Modifier.padding(horizontal = ContentMargin, vertical = 2.dp),
+                    )
+                }
+                tasteProfile.topEra?.let { era ->
+                    Text(
+                        "Most-played era: $era",
+                        fontSize = 14.sp,
+                        color = InkMuted,
+                        modifier = Modifier.padding(horizontal = ContentMargin, vertical = 2.dp),
+                    )
+                }
+                tasteProfile.dominantDayPart?.let { part ->
+                    Text(
+                        "You mostly listen in the $part",
+                        fontSize = 14.sp,
+                        color = InkMuted,
+                        modifier = Modifier.padding(horizontal = ContentMargin, vertical = 2.dp),
+                    )
+                }
+                tasteProfile.freshnessLine?.let { line ->
+                    Text(
+                        line,
+                        fontSize = 14.sp,
+                        color = InkMuted,
+                        modifier = Modifier.padding(horizontal = ContentMargin, vertical = 2.dp),
+                    )
+                }
+                Text(
+                    "Based on your last 2,000 plays on this device. " +
+                        "Your taste stays on this device — it is not synced.",
+                    fontSize = 13.sp,
+                    color = InkMuted,
+                    modifier = Modifier.padding(horizontal = ContentMargin, vertical = 8.dp),
+                )
+            }
+        }
         item {
             Text(
                 displayCased("Your $year", CurrentTokens),
@@ -130,9 +234,15 @@ fun StatsScreen(
         }
         if (!yearStats.hasData) {
             item {
+                val restoring = syncState.signedIn && syncState.lastSyncedAtMs == null
                 Text(
-                    "No plays recorded yet in $year. Plays count here from " +
-                        "v1.0.6 onward — play a song and it will show up.",
+                    if (restoring) {
+                        "Restoring your listening history — your year " +
+                            "card will appear once sync finishes."
+                    } else {
+                        "No plays recorded yet in $year. Plays count here from " +
+                            "v1.0.6 onward — play a song and it will show up."
+                    },
                     fontSize = 14.sp,
                     color = InkMuted,
                     modifier = Modifier.padding(horizontal = ContentMargin, vertical = 8.dp),
@@ -164,11 +274,69 @@ fun StatsScreen(
                     )
                     Spacer(Modifier.height(8.dp))
                 }
+                Text(
+                    "${streak.current}-day streak · longest ${streak.longest} days",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = InkBlack,
+                    modifier = Modifier.padding(horizontal = ContentMargin),
+                )
+                if (sinceLabel != null) {
+                    Text(
+                        "Plays recorded since $sinceLabel.",
+                        fontSize = 13.sp,
+                        color = InkMuted,
+                        modifier = Modifier.padding(horizontal = ContentMargin, vertical = 2.dp),
+                    )
+                }
+                if (dominantPart != null) {
+                    Text(
+                        "You mostly listen in the $dominantPart",
+                        fontSize = 13.sp,
+                        color = InkMuted,
+                        modifier = Modifier.padding(horizontal = ContentMargin, vertical = 2.dp),
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = ContentMargin),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    for (d in YearCardDesign.entries) {
+                        val picked = design == d
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(if (picked) InkBlack else PaperSurface)
+                                .border(
+                                    1.dp,
+                                    if (picked) InkBlack else PaperOutline,
+                                    RoundedCornerShape(99.dp),
+                                )
+                                .clickable {
+                                    design = d
+                                    state.store.yearCardDesign = d
+                                }
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                        ) {
+                            Text(
+                                d.displayName,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (picked) PaperSurface else InkBlack,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
                 PrimaryButton(
                     text = "Share year card",
                     onClick = {
                         scope.launch {
-                            val ok = StatsCard.share(context, yearStats, year)
+                            val ok = StatsCard.share(context, yearStats, year, streak, design)
                             if (!ok) showToast(context, "Couldn't share the year card.")
                         }
                     },
@@ -261,7 +429,6 @@ fun StatsScreen(
                 }
             }
         }
-        // ---- All time ----
         item {
             StatsSectionHeader("All time")
             if (totalPlays == 0) {

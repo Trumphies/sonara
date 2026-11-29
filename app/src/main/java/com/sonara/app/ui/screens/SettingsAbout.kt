@@ -17,6 +17,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import android.graphics.Bitmap
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -59,6 +60,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.res.painterResource
+import androidx.core.content.res.ResourcesCompat
 import com.sonara.app.R
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -68,6 +70,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -114,6 +117,8 @@ import androidx.compose.material3.ripple
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -183,10 +188,20 @@ import com.sonara.app.data.HomeLayout
 import com.sonara.app.data.LayoutPolicy
 import com.sonara.app.data.paletteFor
 import com.sonara.app.data.AudioQuality
+import com.sonara.app.data.Engine
+import com.sonara.app.data.NOT_INTERESTED_TTL_MS
 import com.sonara.app.data.DownloadManager
 import com.sonara.app.data.Downloads
 import com.sonara.app.data.SyncConfig
 import com.sonara.app.data.LyricCard
+import com.sonara.app.data.YearCardDesign
+import com.sonara.app.data.MAX_PICKER_LINES
+import com.sonara.app.data.canSharePickerSelection
+import com.sonara.app.data.defaultPickerSelection
+import com.sonara.app.data.orderedPickerSelection
+import com.sonara.app.data.pickerRows
+import com.sonara.app.data.resolveAccentPosition
+import com.sonara.app.data.togglePickerSelection
 import com.sonara.app.data.LocalStore
 import com.sonara.app.data.ArtistApi
 import com.sonara.app.data.Chapter
@@ -273,23 +288,15 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Halaman kategori Settings (v1.10.7): navigasi dua tingkat —
- *  halaman utama hanya daftar kategori; kontrol tiap kategori
- *  ada di halaman kategorinya sendiri. */
 private enum class SettingsPage(val title: String) {
     ACCOUNT("Account"),
+    TASTE("Taste & recommendations"),
     APPEARANCE("Appearance"),
     PLAYBACK("Playback"),
     DOWNLOADS("Downloads & Storage"),
     ABOUT("About"),
 }
 
-/** Nama tampil tema (proper name — dipertahankan di semua bahasa UI). */
-/** v1.10.35: label versi runtime dari PackageManager — layar About
- *  sebelumnya menampilkan string hardcode "v1.10.26 (37)" sejak 10.26
- *  karena build.sh tidak pernah menulis ulang string itu, sehingga
- *  laporan screenshot tidak bisa dipakai untuk memastikan versi
- *  build yang terpasang. Pola yang sama dengan CrashReportStore. */
 private fun appVersionLabel(context: Context): String = try {
     @Suppress("DEPRECATION")
     val info = context.packageManager.getPackageInfo(context.packageName, 0)
@@ -300,13 +307,13 @@ private fun appVersionLabel(context: Context): String = try {
 }
 
 private fun themeDisplayName(theme: AppThemeId): String = when (theme) {
-    AppThemeId.ARUS -> "Arus"
-    AppThemeId.SENJA -> "Senja Gelap"
-    AppThemeId.BLOK -> "Blok"
-    AppThemeId.GETAR -> "Getar"
-    AppThemeId.RASI -> "Rasi"
-    AppThemeId.PASAR -> "Pasar"
-    AppThemeId.SENYAP -> "Senyap"
+    AppThemeId.ARUS -> "Current"
+    AppThemeId.SENJA -> "Ember"
+    AppThemeId.BLOK -> "Brutal"
+    AppThemeId.GETAR -> "Pulse"
+    AppThemeId.RASI -> "Orbit"
+    AppThemeId.PASAR -> "Bazaar"
+    AppThemeId.SENYAP -> "Hush"
 }
 
 private fun themeDescription(theme: AppThemeId): String = when (theme) {
@@ -326,10 +333,8 @@ fun SettingsScreen(
     onShowCrash: () -> Unit,
     themeSelection: AppThemeSelection,
     onThemeChange: (AppThemeSelection) -> Unit,
-    /** v1.0.7: tema kustom aktif (null = mati) + penulisannya. */
     customTheme: CustomThemeOverride? = null,
     onCustomThemeChange: (CustomThemeOverride?) -> Unit = {},
-    /** v1.0.7: halaman awal dari command palette ("playback"/null). */
     startPage: String? = null,
     onStartPageConsumed: () -> Unit = {},
 ) {
@@ -339,16 +344,14 @@ fun SettingsScreen(
     var showAbout by remember { mutableStateOf(false) }
     var crossfade by remember { mutableStateOf(state.store.crossfadeSeconds) }
     var gapless by remember { mutableStateOf(state.store.gapless) }
-    // v1.0.3: lewati bagian sponsor (SponsorBlock) — default nyala.
     var skipSponsored by remember { mutableStateOf(state.store.skipSponsoredSegments) }
-    // v1.0.4: offset timing lirik global — default 0 (tidak geser).
     var lyricsOffsetGlobal by remember { mutableStateOf(state.store.globalLyricsOffsetMs) }
     var quality by remember { mutableStateOf(state.store.audioQuality) }
     val syncState by state.sync.uiState.collectAsState()
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showClearTaste by remember { mutableStateOf(false) }
+    var tasteRefresh by remember { mutableStateOf(0) }
     var showDeleteDownloadsConfirm by remember { mutableStateOf(false) }
-    // v1.10.7: null = daftar kategori; non-null = halaman kategori.
-    // v1.0.7: halaman awal bisa diminta command palette.
     var settingsPage by remember {
         mutableStateOf<SettingsPage?>(
             if (startPage == "playback") SettingsPage.PLAYBACK else null,
@@ -361,30 +364,25 @@ fun SettingsScreen(
 
     fun toast(msg: String) = showToast(context, msg)
 
-    // Sign-in launcher — dipindah dari kartu AccountSyncSection yang
-    // dihapus (v1.10.6); tanpa kartu ini login tidak bisa dijangkau.
     val signInLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
         state.sync.handleGoogleSignInResult(result.data, ::toast)
     }
 
-    // Sleep timer (nyata): pilihan menit + jam berakhir yang ditampilkan.
     var sleepMinutes by remember { mutableStateOf(0) }
     val sleepEndsAt by state.player.sleepTimerEndsAtMs.collectAsState()
-    // v1.0.5: mode berhenti-di-akhir-lagu (mesin sleep timer yang sama).
     val sleepEndOfTrack by state.player.sleepEndOfTrack.collectAsState()
-    // v1.0.5: kecepatan default (dialog yang sama dengan detail).
     var showSpeedDialog by remember { mutableStateOf(false) }
     val defaultRate by state.player.userPlaybackRate.collectAsState()
-    // v1.0.7: layout Beranda/Koleksi + draf tema kustom + dialog output.
     var layoutChoice by remember { mutableStateOf(LayoutPolicy.fromStorage(state.store.homeLayout)) }
+    var yearDesignChoice by remember { mutableStateOf(state.store.yearCardDesign) }
+    var lyricDesignChoice by remember { mutableStateOf(state.store.lyricCardDesign) }
     var customDraft by remember(customTheme) {
         mutableStateOf(customTheme ?: CustomThemeOverride.DEFAULT)
     }
     var showAudioOutput by remember { mutableStateOf(false) }
 
-    // Storage (nyata): jumlah + ukuran unduhan, dihitung dari file.
     var downloadCount by remember { mutableStateOf(0) }
     var downloadBytes by remember { mutableStateOf(0L) }
     fun refreshStorage() {
@@ -399,7 +397,6 @@ fun SettingsScreen(
     LaunchedEffect(Unit) { refreshStorage() }
 
     Column(Modifier.fillMaxSize()) {
-        // v1.10.1: tombol Back di kiri atas, sebaris dengan judul.
         Row(
             Modifier
                 .fillMaxWidth()
@@ -417,13 +414,18 @@ fun SettingsScreen(
 
 
         if (settingsPage == null) {
-            // Daftar kategori — hanya daftar, tanpa kontrol panjang.
             Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp)) {
                 SettingsCategoryRow(
                     icon = Icons.Filled.Person,
                     title = "Account",
                     subtitle = if (syncState.signedIn) syncState.email else "Not signed in",
                     onClick = { settingsPage = SettingsPage.ACCOUNT },
+                )
+                SettingsCategoryRow(
+                    icon = Icons.Filled.Favorite,
+                    title = "Taste & recommendations",
+                    subtitle = "Your taste, hidden artists, private session",
+                    onClick = { settingsPage = SettingsPage.TASTE },
                 )
                 SettingsCategoryRow(
                     icon = Icons.Filled.Palette,
@@ -459,9 +461,6 @@ fun SettingsScreen(
                     .verticalScroll(rememberScrollState())
                     .padding(bottom = 24.dp),
             ) {
-        // ---- Account (v1.10.6): baris biasa, BUKAN kartu sinkron.
-        // Kartu AccountSyncSection dihapus dari semua page; fungsi
-        // Sign out + Delete cloud data tetap di sini sebagai baris.
                 if (settingsPage == SettingsPage.ACCOUNT) {
             Column(Modifier.padding(horizontal = 16.dp)) {
                 Text(
@@ -525,9 +524,140 @@ fun SettingsScreen(
             }
                 }
 
-        // ---- Appearance (v1.10.26, 7 tema sejak v1.10.37): theme switcher — 7 tema x 2 mode.
-        // Pilihan langsung diterapkan ke seluruh app (state di root)
-        // dan disimpan di prefs; tanpa restart.
+                if (settingsPage == SettingsPage.TASTE) {
+            Column(Modifier.padding(horizontal = 16.dp)) {
+                val privatePref by state.player.privateSession.collectAsState()
+                val hiddenArtists = remember(tasteRefresh) { state.store.hiddenArtists() }
+                val notInterested = remember(tasteRefresh) { state.store.notInterestedEntries() }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Private session", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "When on, plays won't be recorded in your taste or history.",
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = privatePref,
+                        onCheckedChange = { state.player.setPrivateSession(it) },
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    "Hidden artists",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    "Hidden artists won't appear in shelves, radio, or mixes. " +
+                        "Hidden artists can still be found by search and played on demand.",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (hiddenArtists.isEmpty()) {
+                    Text(
+                        "No hidden artists.",
+                        fontSize = 14.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 8.dp),
+                    )
+                } else {
+                    for ((_, displayName) in hiddenArtists) {
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                displayName,
+                                fontSize = 15.sp,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            TextButton(onClick = {
+                                state.store.setHiddenArtist(displayName, false)
+                                state.bumpTasteVersion()
+                                tasteRefresh++
+                            }) { Text("Unhide") }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    "Show less like this",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    "Songs hidden for 30 days. They stay out of shelves and radio.",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (notInterested.isEmpty()) {
+                    Text(
+                        "Nothing hidden.",
+                        fontSize = 14.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 8.dp),
+                    )
+                } else {
+                    for (entry in notInterested) {
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    if (entry.artist.isNotBlank()) entry.artist else entry.trackId,
+                                    fontSize = 15.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    "Hidden until " + java.text.SimpleDateFormat(
+                                        "d MMM yyyy",
+                                        java.util.Locale.getDefault(),
+                                    ).format(
+                                        java.util.Date(entry.atMs + NOT_INTERESTED_TTL_MS),
+                                    ),
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            TextButton(onClick = {
+                                state.store.setNotInterested(
+                                    Track(
+                                        id = entry.trackId,
+                                        title = "",
+                                        artist = entry.artist,
+                                        source = Source.YOUTUBE_MUSIC,
+                                        engine = Engine.EXOPLAYER,
+                                    ),
+                                    false,
+                                )
+                                state.bumpTasteVersion()
+                                tasteRefresh++
+                            }) { Text("Show again") }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                SettingsRow(
+                    title = "Clear my taste",
+                    subtitle = "Remove taste signals from this device. " +
+                        "Your taste stays on this device and is never synced.",
+                    destructive = true,
+                    onClick = { showClearTaste = true },
+                )
+            }
+                }
+
                 if (settingsPage == SettingsPage.APPEARANCE) {
             Column(Modifier.padding(horizontal = 16.dp)) {
                 Text("Theme", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
@@ -549,10 +679,6 @@ fun SettingsScreen(
                                 CurrentTokens.hardShadowChip,
                             )
                             .clip(RoundedCornerShape(Corners.card))
-                            // v1.10.40: kartu TAK TERPILIH berlatar
-                            // surface OPAK (dulu Transparent — rect
-                            // bayangan hardShadow warna tokens.text
-                            // tembus sehingga nama tak terbaca 1.00:1).
                             .background(if (selected) SegmentBg else MaterialTheme.colorScheme.surface)
                             .border(
                                 CurrentTokens.cardBorderWidth,
@@ -562,7 +688,6 @@ fun SettingsScreen(
                             .clickable { onThemeChange(themeSelection.copy(theme = theme)) }
                             .padding(horizontal = 12.dp, vertical = 12.dp),
                     ) {
-                        // Swatch: background / surfaceVariant / accentFill.
                         Row {
                             for (swatch in listOf(
                                 Color(preview.background),
@@ -585,9 +710,6 @@ fun SettingsScreen(
                                 themeDisplayName(theme),
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                // v1.10.40: warna eksplisit — dulu tanpa
-                                // warna (mewarisi tokens.text) sehingga
-                                // 1.00:1 di atas bayangan kartu.
                                 color = InkBlack,
                             )
                             Text(
@@ -600,9 +722,6 @@ fun SettingsScreen(
                             Icon(
                                 imageVector = Icons.Filled.Check,
                                 contentDescription = null,
-                                // v1.10.40: tinta teks (dulu AccentFill
-                                // 1.41:1 di SENJA Light) — >=12:1 di
-                                // semua varian di atas surfaceVariant.
                                 tint = InkBlack,
                                 modifier = Modifier.size(20.dp),
                             )
@@ -641,7 +760,84 @@ fun SettingsScreen(
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                // ---- Layout Beranda + Koleksi (v1.0.7) ----
+                Spacer(Modifier.height(16.dp))
+                Text("Card designs", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                Text(
+                    "Default design when you share a year card or a lyric card. " +
+                        "You can still pick another design in the share sheet.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text("Year card", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    for (d in YearCardDesign.entries) {
+                        val picked = yearDesignChoice == d
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(
+                                    if (picked) AccentFill else SegmentBg,
+                                )
+                                .border(
+                                    1.dp,
+                                    if (picked) AccentFill else PaperOutline,
+                                    RoundedCornerShape(99.dp),
+                                )
+                                .clickable {
+                                    yearDesignChoice = d
+                                    state.store.yearCardDesign = d
+                                }
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                        ) {
+                            Text(
+                                d.displayName,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (picked) OnAccent else InkBlack,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text("Lyric card", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    for (d in LyricCard.LyricCardDesign.entries) {
+                        val picked = lyricDesignChoice == d
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(
+                                    if (picked) AccentFill else SegmentBg,
+                                )
+                                .border(
+                                    1.dp,
+                                    if (picked) AccentFill else PaperOutline,
+                                    RoundedCornerShape(99.dp),
+                                )
+                                .clickable {
+                                    lyricDesignChoice = d
+                                    state.store.lyricCardDesign = d
+                                }
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                        ) {
+                            Text(
+                                d.displayName,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (picked) OnAccent else InkBlack,
+                            )
+                        }
+                    }
+                }
                 Spacer(Modifier.height(16.dp))
                 Text("Layout", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                 Text(
@@ -694,7 +890,6 @@ fun SettingsScreen(
                     }
                     Spacer(Modifier.height(8.dp))
                 }
-                // ---- Aksen + radius kustom (v1.0.7) ----
                 Spacer(Modifier.height(8.dp))
                 Text("Custom accent", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                 Text(
@@ -732,8 +927,6 @@ fun SettingsScreen(
                 if (customDraft.enabled) {
                     val basePalette = paletteFor(themeSelection.theme, themeSelection.mode)
                     val resolved = CustomThemePolicy.resolve(basePalette, customDraft)
-                    // Pratinjau jujur: warna HASIL resolve (bisa lebih
-                    // gelap dari swatch bila kontrasnya menuntut).
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -811,7 +1004,6 @@ fun SettingsScreen(
             }
                 }
 
-        // ---- Playback ----
                 if (settingsPage == SettingsPage.PLAYBACK) {
             Column(Modifier.padding(horizontal = 16.dp)) {
                 Text("Audio quality (YouTube Music):", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
@@ -832,8 +1024,6 @@ fun SettingsScreen(
                                 quality = q
                                 state.store.audioQuality = q
                             },
-                            // v1.10.40: dot aksen teks (default primary/
-                            // accentFill pucat di SENJA/GETAR Light).
                             colors = RadioButtonDefaults.colors(
                                 selectedColor = BurntOrange,
                             ),
@@ -868,8 +1058,6 @@ fun SettingsScreen(
                     valueRange = 0f..12f,
                     steps = 11,
                     modifier = Modifier.fillMaxWidth(),
-                    // v1.10.40: trek/jempol aksen teks (default primary/
-                    // accentFill pucat di SENJA/GETAR Light).
                     colors = SliderDefaults.colors(
                         thumbColor = BurntOrange,
                         activeTrackColor = BurntOrange,
@@ -886,9 +1074,6 @@ fun SettingsScreen(
                             gapless = it
                             state.store.gapless = it
                         },
-                        // v1.10.40: trek ON aksen teks + jempol OnAccent
-                        // (default primary/accentFill pucat di
-                        // SENJA/GETAR Light).
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = OnAccent,
                             checkedTrackColor = BurntOrange,
@@ -896,9 +1081,6 @@ fun SettingsScreen(
                         ),
                     )
                 }
-                // v1.0.3: lewati bagian sponsor/intro/outro yang
-                // dilaporkan komunitas (SponsorBlock) + tandai di
-                // seek bar. Mati = lagu diputar utuh, tanpa lompatan.
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.heightIn(min = 48.dp),
@@ -925,9 +1107,6 @@ fun SettingsScreen(
                     )
                 }
                 Spacer(Modifier.height(8.dp))
-                // v1.0.4: offset timing lirik global — geser semua lirik
-                // sinkron; offset per-lagu (di layar detail) ditambah
-                // di atas nilai ini. 0 = tidak digeser.
                 Text(
                     "Lyrics timing offset: ${LyricsOffsetPolicy.offsetLabel(lyricsOffsetGlobal)}",
                     fontWeight = FontWeight.SemiBold,
@@ -986,7 +1165,6 @@ fun SettingsScreen(
                         if (minutes != 60) Spacer(Modifier.width(8.dp))
                     }
                 }
-                // v1.0.5: berhenti di akhir lagu/episode saat ini.
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth()) {
                     Box(
@@ -1025,8 +1203,6 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                // v1.0.5: kecepatan default — dialog yang sama dengan
-                // layar detail; pilihan per episode diingat terpisah.
                 Spacer(Modifier.height(12.dp))
                 SettingsRow(
                     title = "Playback speed",
@@ -1034,8 +1210,6 @@ fun SettingsScreen(
                         "Long episodes remember their own speed.",
                     onClick = { showSpeedDialog = true },
                 )
-                // v1.0.7: output audio — perangkat nyata dari
-                // AudioManager + rute sistem; tanpa Cast (lihat BUILD).
                 SettingsRow(
                     title = "Audio output",
                     subtitle = "See connected speakers and headphones, and ask the system to switch.",
@@ -1044,7 +1218,6 @@ fun SettingsScreen(
             }
                 }
 
-        // ---- Downloads & Storage (nyata) ----
                 if (settingsPage == SettingsPage.DOWNLOADS) {
             Column(Modifier.padding(horizontal = 16.dp)) {
                 Text(
@@ -1075,11 +1248,8 @@ fun SettingsScreen(
             }
                 }
 
-        // ---- About & Limits ----
                 if (settingsPage == SettingsPage.ABOUT) {
             Column(Modifier.padding(horizontal = 16.dp)) {
-                // v1.10.13: lockup logo "Dua riak, satu sumber" (pilihan
-                // user, FINAL) — mark saja, tanpa teks/wordmark baru.
                 Image(
                     painter = painterResource(id = R.drawable.ic_logo_ripples),
                     contentDescription = "SONARA logo",
@@ -1088,7 +1258,6 @@ fun SettingsScreen(
                 Spacer(Modifier.height(8.dp))
                 TextButton(
                     onClick = { showAbout = !showAbout },
-                    // v1.10.40: teks aksen (default primary/accentFill).
                     colors = sonaraTextButtonColors(),
                 ) {
                     Text(if (showAbout) "Hide" else "Read the v1.10.11 limits")
@@ -1112,8 +1281,8 @@ fun SettingsScreen(
                             "Firebase Realtime Database (same project). The host " +
                             "controls playback; guests follow. Real two-phone sync " +
                             "can only be verified on two real phones.\n" +
-                            "• Lyrics from LRCLIB (free, no key; synced, or plain " +
-                            "if only untimed text exists) plus built-in YouTube " +
+                            "• Lyrics from an open synced-lyrics database (free, no key; " +
+                            "synced, or plain if only untimed text exists) plus built-in YouTube " +
                             "Music lyrics; if no source has lyrics, the app shows " +
                             "'unavailable' — lyrics are never made up.\n" +
                             "• No paywall/DRM bypass.\n" +
@@ -1147,6 +1316,41 @@ fun SettingsScreen(
         }
     }
 
+    if (showClearTaste) {
+        AlertDialog(
+            onDismissRequest = { showClearTaste = false },
+            title = { Text("Clear my taste?") },
+            text = {
+                Text(
+                    "This removes taste signals stored on this device. " +
+                        "Choose what to clear:",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    state.store.clearTasteSignals(includeHistory = false)
+                    state.bumpTasteVersion()
+                    tasteRefresh++
+                    showClearTaste = false
+                    toast("Taste signals cleared. Listening history kept.")
+                }) { Text("Clear taste signals") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { showClearTaste = false }) {
+                        Text("Cancel")
+                    }
+                    TextButton(onClick = {
+                        state.store.clearTasteSignals(includeHistory = true)
+                        state.bumpTasteVersion()
+                        tasteRefresh++
+                        showClearTaste = false
+                        toast("Taste signals and listening history cleared.")
+                    }) { Text("Clear taste + history") }
+                }
+            },
+        )
+    }
     if (showDeleteConfirm) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
@@ -1187,9 +1391,6 @@ fun SettingsScreen(
                             withContext(Dispatchers.IO) {
                                 Downloads(context, state.store.audioQuality).deleteAll()
                             }
-                            // v1.0.6: hentikan unduhan aktif + hapus
-                            // catatan tugas + berkas .part (berkas .webm
-                            // sudah dihapus deleteAll di atas).
                             DownloadManager.resetAll(context)
                             refreshStorage()
                             toast("Downloads deleted.")
@@ -1206,7 +1407,6 @@ fun SettingsScreen(
         )
     }
 
-    // v1.0.7: dialog output audio — perangkat nyata, bukan Cast.
     if (showAudioOutput) {
         AudioOutputDialog(
             context = context,
@@ -1214,7 +1414,6 @@ fun SettingsScreen(
         )
     }
 
-    // v1.0.5: dialog kecepatan default (pilihan yang sama dengan detail).
     if (showSpeedDialog) {
         com.sonara.app.ui.SpeedDialog(
             currentRate = defaultRate,
@@ -1227,16 +1426,6 @@ fun SettingsScreen(
     }
 }
 
-/**
- * Dialog output audio (v1.0.7) — HANYA perangkat/rute yang benar-benar
- * dilaporkan platform. Daftar perangkat dibaca dari AudioManager
- * (sink saja, deduplikasi nama+tipe); rute dibaca best-effort dari
- * framework MediaRouter. Tap perangkat yang punya rute yang cocok →
- * MediaRouter.selectRoute; tanpa rute → toast jujur + handoff ke
- * pengaturan Bluetooth sistem. TIDAK ada Cast: Cast SDK tidak
- * ditambahkan (lihat BUILD-v1.0.7.md); tombol Cast tidak pernah
- * ditampilkan.
- */
 @Composable
 private fun AudioOutputDialog(
     context: Context,
@@ -1398,7 +1587,6 @@ private fun AudioOutputDialog(
     )
 }
 
-/** Subjudul perangkat output: nama produk bila label generik, else jenis koneksi. */
 private fun audioDeviceDetail(device: AudioDevice, label: String): String {
     val name = device.productName.trim()
     if (name.isNotEmpty() && name != label) return name
@@ -1423,8 +1611,6 @@ private fun audioDeviceDetail(device: AudioDevice, label: String): String {
     }
 }
 
-/** Baris kategori Settings (v1.10.7): ikon ARUS + nama + chevron,
- *  target sentuh ≥48dp. Halaman utama hanya berisi baris-baris ini. */
 @Composable
 private fun SettingsCategoryRow(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
@@ -1474,7 +1660,6 @@ private fun SettingsCategoryRow(
     }
 }
 
-/** Baris pengaturan biasa (v1.10.6): judul + subjudul, target sentuh ≥48dp. */
 @Composable
 private fun SettingsRow(
     title: String,
@@ -1515,15 +1700,10 @@ fun NowPlayingScreen(
     onBack: () -> Unit,
     onOpenQueue: () -> Unit,
     onOpenSearch: (String?) -> Unit,
-    /** Buka profil artis (v1.10.18). Null = fallback cari nama artis. */
     onOpenArtist: ((String, String?) -> Unit)? = null,
-    /** Buka halaman acara podcast dari judul acara episode (v1.0.5). */
     onOpenPodcastShow: ((String, String) -> Unit)? = null,
-    /** True saat transisi hero berjalan — artwork disembunyikan karena overlay yang menampilkannya. */
     heroHidingArtwork: Boolean = false,
-    /** Melaporkan posisi artwork (koordinat jendela) untuk target transisi hero. */
     onArtworkBounds: (androidx.compose.ui.geometry.Rect) -> Unit = {},
-    /** Undo swipe-hapus (v1.10.16): root menampilkan snackbar Undo. Null = swipe nonaktif. */
     onQueueItemRemoved: ((Track, Int) -> Unit)? = null,
 ) {
     val track by state.player.currentTrack.collectAsState()
@@ -1536,29 +1716,19 @@ fun NowPlayingScreen(
     val playerError by state.player.error.collectAsState()
     val queue by state.player.queue.collectAsState()
     val currentIndex by state.player.currentIndex.collectAsState()
-    // v1.0.3: radio (seksi terpisah di UP NEXT) + segmen SponsorBlock
-    // (penanda wave) + undo lompatan terakhir (chip sementara).
     val radioQueue by state.player.radioQueue.collectAsState()
     val radioIndex by state.player.radioIndex.collectAsState()
     val radioActive by state.player.radioActive.collectAsState()
     val segments by state.player.segments.collectAsState()
     val skipUndo by state.player.skipUndo.collectAsState()
     val context = LocalContext.current
-    // v1.10.6: tamu Jam tidak boleh mengontrol putar — semua kontrol
-    // di bawah dibungkus guardedPlayback (toast, bukan aksi).
-    // Like/save/komentar tetap aktif (aksi koleksi lokal, bukan putar).
     val guestLocked = rememberGuestLocked(state)
     val jamUiState by state.jam.uiState.collectAsState()
-    // v1.10.42: identitas peran tamu (BUKAN guestLocked) — saat
-    // kontrol bersama NYALA, tamu boleh MEMINTA kontrol lewat host;
-    // guestLocked justru false dalam status itu.
+    val privateOn by state.player.privateSession.collectAsState()
+    val autoplayQueueNp by state.player.autoplayQueue.collectAsState()
+    val autoplaySeedNp by state.player.autoplaySeed.collectAsState()
+    val autoplayReasonNp by state.player.autoplayReason.collectAsState()
     val isJamGuest = jamUiState.active && jamUiState.role == JamRole.GUEST
-    /**
-     * Gerbang kontrol playback: kontrol bersama MATI → toast
-     * host-only (guestLocked, perilaku lama); NYALA → permintaan
-     * kontrol ke host (pola jumpRequests), toast hanya bila manager
-     * mengembalikan pesan. Di luar sesi: aksi lokal biasa.
-     */
     fun guardedPlayback(
         action: JamControlAction,
         positionMs: Long = 0L,
@@ -1576,18 +1746,9 @@ fun NowPlayingScreen(
         }
         local()
     }
-    /**
-     * Gerbang mode putar (shuffle/repeat): preferensi mode LOKAL,
-     * bukan kontrol sesi — tamu TIDAK PERNAH mengubahnya, di kedua
-     * status toggle kontrol bersama. Selalu toast untuk tamu.
-     */
     fun guardedPlaybackMode(local: () -> Unit) {
         if (isJamGuest) jamHostOnlyToast(context) else local()
     }
-    // v1.10.16: swipe-hapus UP NEXT — hapus dari antrean lokal lalu
-    // serahkan ke root untuk snackbar Undo. Selama sesi Jam, panel
-    // UP NEXT menampilkan antrean sesi (tanpa swipe) sehingga handler
-    // ini tidak pernah terpanggil untuk antrean sesi.
     val swipeHandler: ((Int, Track) -> Unit)? = onQueueItemRemoved?.let { cb ->
         { idx: Int, tr: Track ->
             state.player.removeFromQueue(idx)
@@ -1597,9 +1758,7 @@ fun NowPlayingScreen(
     val density = LocalDensity.current
     val reducedMotion = rememberReducedMotion()
     val haptic = rememberHaptic()
-    // v1.10.16: scope untuk berbagi kartu lirik (render di background).
     val lyricShareScope = rememberCoroutineScope()
-    // v1.10.21: multi-select Up Next — Back keluar mode dulu.
     val detailSelection = rememberSelectionState()
     var detailBulkSave by remember { mutableStateOf<List<Track>?>(null) }
     LaunchedEffect(queue) {
@@ -1609,22 +1768,14 @@ fun NowPlayingScreen(
         if (detailSelection.modeActive) detailSelection.exitMode() else onBack()
     }
 
-    // Landscape: artwork mengecil supaya judul + kontrol tetap muat.
     val isLandscape =
         LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val coverSize = if (isLandscape) 240.dp else Sizes.nowPlayingCover
 
     val t = track
     com.sonara.app.ui.SystemBarAppearance(darkBackground = true)
-    // Background gelap GRADIEN dari warna dominan artwork (v1.7,
-    // screenshot detail: atas #483807 untuk artwork gold → bawah
-    // hampir hitam coklat), bertransisi halus 450ms saat ganti lagu.
     val bgColor = rememberDominantColor(t?.imageUrl)
-    // v1.10.31: warna panel + mini-header turunan artwork (satu keluarga
-    // dengan gradien stage); null = tanpa artwork → warna tetap lama.
     val detailPanelColors = rememberDetailPanelColors(t?.imageUrl)
-    // v1.10.6: warna Garis Arus detail dari palet artwork lagu
-    // (fallback merah + hijau muda bila tanpa artwork).
     val wavePalette = rememberWavePalette(t?.imageUrl)
     val bgTop by animateColorAsState(
         targetValue = bgColor,
@@ -1637,28 +1788,13 @@ fun NowPlayingScreen(
         blue = (bgTop.blue * 0.32f).coerceIn(0f, 1f),
     )
 
-    // Tab detail: 0 = UP NEXT, 1 = LYRICS, 2 = RELATED.
     var detailTab by remember { mutableStateOf(0) }
-    // v1.10.7: header COMPACT diseragamkan untuk ketiga tab.
-    // Tampilan AWAL saat detail dibuka = tampilan penuh (artwork
-    // besar + pill + gelombang + kontrol). Begitu pengguna mengetuk
-    // tab mana pun, header menjadi mini-header dan TETAP mini saat
-    // berpindah antar ketiga tab — termasuk kembali ke UP NEXT
-    // (tidak boleh kembali ke tampilan penuh). Ketuk kartu
-    // mini-header = kembali ke tampilan penuh (satu-satunya jalan
-    // kembali). State ini bertahan antar lagu (seperti detailTab);
-    // komposisi detail yang ditutup mengatur ulang ke tampilan penuh.
     var headerCompact by remember { mutableStateOf(false) }
     fun selectTab(i: Int) {
         detailTab = i
         headerCompact = true
     }
-    // State scroll daftar UP NEXT mode mini-header (di-hoist supaya
-    // posisi dipertahankan saat pindah tab, seperti tab lain).
     val upNextCompactListState = rememberLazyListState()
-    // v1.10.18: History — diambil per lagu (deskripsi video +
-    // About artis, teks verbatim dari API). Null = masih memuat;
-    // kosong = tidak ada blok = empty state jujur di sheet.
     var historyContent by remember { mutableStateOf<ArtistApi.HistoryContent?>(null) }
     var showHistory by remember { mutableStateOf(false) }
     LaunchedEffect(t?.id) {
@@ -1669,11 +1805,6 @@ fun NowPlayingScreen(
             runCatching { ArtistApi.fetchHistory(state.ytmApi, track) }.getOrNull()
         }
     }
-    // v1.0.5: Chapters — diambil per lagu HANYA bila episode podcast
-    // atau konten panjang (durasi metadata ≥ 10 mnt) dan jalur YTM.
-    // Respons /next signed-out membawa panel chapters untuk episode
-    // (terbukti di probe); bila panel tidak ada → null → tab CHAPTERS
-    // tidak tampil (jujur, tanpa panel palsu). Lirik tidak disentuh.
     var chapters by remember { mutableStateOf<List<Chapter>?>(null) }
     LaunchedEffect(t?.id) {
         chapters = null
@@ -1686,29 +1817,17 @@ fun NowPlayingScreen(
             state.ytmApi.fetchChapters(vid).getOrNull()?.takeIf { it.isNotEmpty() }
         }
     }
-    // Tab CHAPTERS hanya ada bila chapters benar-benar termuat.
-    // detailTab yang tersimpan bisa 3 dari lagu sebelumnya — jepit ke
-    // 0..2 bila tab tidak ada, tanpa mengubah state tersimpan.
     val showChaptersTab = chapters != null
     val effectiveDetailTab = if (showChaptersTab) detailTab else detailTab.coerceIn(0, 2)
     var showSheet by remember { mutableStateOf(false) }
     var showComments by remember { mutableStateOf(false) }
     var showSaveSheet by remember { mutableStateOf(false) }
-    // v1.10.44: sleep timer — dialog pilihan menit + pilihan terakhir
-    // di layar ini; status hidup dibaca dari mesin yang sama dengan
-    // Settings (sleepTimerEndsAtMs), bukan state lokal kedua.
     var showSleepTimer by remember { mutableStateOf(false) }
     var sleepChoiceMinutes by remember { mutableStateOf(0) }
-    // v1.0.5: dialog kecepatan putar — nilai dari PlayerManager
-    // (userPlaybackRate); disembunyikan saat sesi Jam aktif (drift
-    // Jam yang memiliki rate saat itu).
     var showSpeedDialog by remember { mutableStateOf(false) }
     val userRate by state.player.userPlaybackRate.collectAsState()
-    // v1.0.3: dialog info lagu (dari aksi "Track info" + tombol
-    // "Details" di kotak error).
     var showTrackInfo by remember { mutableStateOf(false) }
     val sleepEndsAt by state.player.sleepTimerEndsAtMs.collectAsState()
-    // v1.0.5: mode berhenti-di-akhir-lagu (mesin sleep timer yang sama).
     val sleepEndOfTrack by state.player.sleepEndOfTrack.collectAsState()
     LaunchedEffect(sleepEndsAt) {
         if (sleepEndsAt == null) sleepChoiceMinutes = 0
@@ -1721,10 +1840,6 @@ fun NowPlayingScreen(
         t != null && state.store.playlists().any { it.trackIds.contains(t.id) }
     }
 
-    // v1.10.6: scroll state tab di-hoist ke level layar supaya
-    // pindah tab MEMPERTAHANKAN posisi scroll (tidak reload/reset).
-    // UP NEXT: reset ke atas hanya saat lagu berganti (LaunchedEffect
-    // t.id di bawah). RELATED: ScrollState dioper ke RelatedPanel.
     val upNextListState = rememberLazyListState()
     val relatedScrollState = rememberScrollState()
     var detailIntroDone by remember { mutableStateOf(false) }
@@ -1733,29 +1848,14 @@ fun NowPlayingScreen(
         upNextCompactListState.scrollToItem(0)
     }
     LaunchedEffect(Unit) {
-        // Intro berjenjang pertama selesai setelah ~525ms (5 x 45ms
-        // + 300ms); sesudah itu kembalinya ke tab ini instan.
         kotlinx.coroutines.delay(600)
         detailIntroDone = true
     }
 
-    // Lirik — dimuat tiap ganti lagu (v1.10.1: LRCLIB varian +
-    // polos + lirik bawaan YTM; TIDAK PERNAH dikarang).
     var lyricsResult by remember { mutableStateOf<LyricsApi.LyricsResult?>(null) }
     var lyricsTried by remember { mutableStateOf(false) }
     val lyricsListState = rememberLazyListState()
-    // v1.10.19: follow-hold — sentuhan jari pada daftar lirik
-    // menangguhkan follow (hold 30 detik selama jari menempel, lalu
-    // 3 detik setelah lepas). Deteksi lewat event sentuh LANGSUNG di
-    // LyricsPanel (pointerInput, tanpa consume — tidak mengganggu
-    // gesture scroll), BUKAN lewat isScrollInProgress + flag boolean
-    // 10.18: flag itu rapuh — scroll manual yang dimulai DI TENGAH
-    // scroll programatik tidak pernah mempersenjatai hold (watcher
-    // tidak melihat transisi), dan urutan flag-vs-settle tidak
-    // dijamin. Event sentuh membedakan manual vs programatik secara
-    // konstruksi: scroll programatik tidak pernah membangkitkannya.
     var lyricsFollowHoldUntilMs by remember { mutableStateOf(0L) }
-    // Dipanggil LyricsPanel saat jari menyentuh / lepas dari daftar.
     val onLyricsTouchDown: () -> Unit = {
         lyricsFollowHoldUntilMs =
             System.currentTimeMillis() + LyricsFollowState.TOUCH_HOLD_CAP_MS
@@ -1765,31 +1865,17 @@ fun NowPlayingScreen(
             System.currentTimeMillis(),
         )
     }
-    // v1.10.39: durasi TERVERIFIKASI untuk fetch lirik (lihat
-    // LyricsVersionPolicy). Saat lagu berganti, t.durationMs biasanya
-    // 0 (salinan feed — durasi hanya untuk tampil, bukan untuk putar)
-    // dan durasi asli baru tiba lewat resolve stream / ExoPlayer.
-    // Fetch pertama bersifat provisional; begitu durasi diketahui,
-    // fetch diulang dengan durasi itu (needsFetch) supaya entri
-    // versi-salah tidak diterima tanpa verifikasi. Efek lama yang
-    // hanya berkunci t.id tidak pernah mengulang fetch — itulah akar
-    // "banyak lirik gak singkron". durationMs player di sini aman
-    // dipakai: startTrack mengesetnya bersamaan dengan track baru
-    // (0 sampai resolve lagu ini selesai), jadi nilainya selalu
-    // milik lagu ini atau 0.
     var lyricsFetchedTrackId by remember { mutableStateOf<String?>(null) }
     var lyricsFetchedDurationMs by remember { mutableStateOf(-1L) }
-    // v1.0.4: preferensi sumber lirik + sumber yang dipakai fetch
-    // terakhir (ganti preferensi = ambil-ulang, walau lagu/durasi sama).
     var lyricsSourcePref by remember { mutableStateOf(state.store.lyricsSourcePref) }
     var lyricsFetchedSource by remember { mutableStateOf<LyricsApi.LyricsSource?>(null) }
     val lyricsSourceEnum = runCatching {
         LyricsApi.LyricsSource.valueOf(lyricsSourcePref)
     }.getOrDefault(LyricsApi.LyricsSource.AUTO)
-    // v1.0.4: naik tiap edit/offset lirik disimpan — baca ulang dari store.
     var lyricsPrefsTick by remember { mutableStateOf(0) }
     var lyricsEditTick by remember { mutableStateOf(0) }
     var showLyricsFullscreen by remember { mutableStateOf(false) }
+    var showLyricPicker by remember { mutableStateOf(false) }
     val knownDurationMs = t?.durationMs?.takeIf { it > 0 }
         ?: durationMs.takeIf { it > 0 } ?: 0L
     LaunchedEffect(t?.id, knownDurationMs, lyricsSourcePref) {
@@ -1808,8 +1894,6 @@ fun NowPlayingScreen(
         ) {
             return@LaunchedEffect
         }
-        // Ganti lagu = reset tampilan; ambil-ulang terverifikasi =
-        // timpa diam-diam (tanpa kedip ke state kosong).
         if (lyricsFetchedTrackId != track.id) {
             lyricsResult = null
             lyricsTried = false
@@ -1826,8 +1910,6 @@ fun NowPlayingScreen(
         lyricsFetchedDurationMs = knownDurationMs
         lyricsFetchedSource = lyricsSourceEnum
     }
-    // v1.0.4: override edit lokal menang atas hasil fetch untuk lagu
-    // ini (sampai di-reset); kind ikut edit, sumber tetap sumber fetch.
     val lyricsEdit = remember(lyricsEditTick, t?.id) {
         t?.let { state.store.lyricsEdit(it.id) }
     }
@@ -1835,9 +1917,6 @@ fun NowPlayingScreen(
     val lyrics = lyricsEdit?.lines ?: lyricsResult?.lines ?: emptyList()
     val lyricsKind = lyricsEdit?.kind ?: lyricsResult?.kind ?: LyricsApi.Kind.EMPTY
     val lyricsSource = lyricsResult?.source ?: ""
-    // v1.0.4: offset timing (global + per-lagu) hanya menggeser
-    // posisi yang dipakai baris aktif + highlight kata — posisi
-    // putar/pemutar tidak berubah.
     val lyricsPerSongOffsetMs = remember(lyricsPrefsTick, t?.id) {
         t?.let { state.store.lyricsOffsetMs(it.id) } ?: 0L
     }
@@ -1848,8 +1927,6 @@ fun NowPlayingScreen(
         positionMs, lyricsGlobalOffsetMs, lyricsPerSongOffsetMs,
     )
     val activeLyricIndex = remember(lyrics, lyricsKind, effectiveLyricPositionMs) {
-        // Hanya lirik sinkron yang punya baris aktif mengikuti lagu;
-        // lirik polos tidak pura-pura sinkron (active = -1).
         if (lyricsKind != LyricsApi.Kind.SYNCED || lyrics.isEmpty()) -1
         else {
             var idx = -1
@@ -1859,54 +1936,8 @@ fun NowPlayingScreen(
             idx
         }
     }
-    // Auto-scroll mengikuti posisi putar (v1.6 + follow v1.10.18,
-    // centering v1.10.19).
-    // Perilaku: SETIAP baris aktif berpindah, daftar digulir sehingga
-    // baris aktif berada DI TENGAH viewport lirik (selalu — bukan
-    // hanya saat baris keluar viewport; logika "comfortablyVisible"
-    // 10.18 DIHAPUS karena membuat layar tampak diam berpuluh detik).
-    // Skip hanya bila baris sudah dalam toleransi kecil dari tengah.
-    // Masuk tab LYRICS ikut memicu efek ini (detailTab di kunci)
-    // sehingga daftar langsung memusat saat tab dibuka di tengah lagu.
-    // Scroll SELALU halus (animateScrollToItem). Gulir manual menahan
-    // follow (hold sentuh, lihat atas); lompatan baris >3 (seek) dan
-    // ganti lagu membatalkan hold.
-    //
-    // Audit root cause "tidak follow sama sekali" (22 Nov 2026,
-    // dibuktikan dari kode): (a) positionMs segar (polling ExoPlayer
-    // 100ms) — BUKAN penyebab; (b) guard detailTab == 1 cocok dengan
-    // indeks tab LYRICS (tab = detailTab) — BUKAN penyebab; (d) layout
-    // viewport TERBATAS (Box weight(1f) → LazyColumn weight(1f)) —
-    // BUKAN penyebab; penyebab UTAMA = skip comfortablyVisible +
-    // offset hardcoded 56dp sebagai setengah tinggi item (implisit
-    // item 112dp; baris nyata ~48dp/1 baris, ~76dp/2 baris) sehingga
-    // layar nyaris tidak pernah bergerak dan kalaupun bergerak
-    // mendarat di atas tengah; penyebab KEDUA = mekanisme hold
-    // flag/isScrollInProgress yang rapuh (lihat atas) — keduanya
-    // diganti di 10.19.
-    // v1.10.23: follow worker PERSISTEN + closed-loop.
-    // Efek 10.18–10.22 restart di SETIAP pindah baris dan menggulir
-    // satu tembakan dari satu snapshot layout, tanpa verifikasi:
-    // bila gulir itu batal di tengah jalan (restart), terpotong,
-    // atau dihitung dari layout sesaat, baris aktif tertinggal di
-    // luar tengah sampai pindah baris berikutnya — persis video
-    // 10.22 (beku di tepi bawah, lalu lompat). Worker di bawah
-    // restart HANYA saat tab/lagu berubah; target baris mengalir
-    // lewat Channel CONFLATED (restart per baris tidak lagi
-    // membatalkan gulir); tiap target digulir lalu DIVERIFIKASI
-    // dari layout segar dan dikoreksi (maks FOLLOW_MAX_CORRECTIONS)
-    // sampai benar-benar di tengah. Hold sentuh, seek-jump,
-    // easing/durasi 10.22, dan crossfade tidak berubah.
-    // v1.10.28: basis koordinat DIPERBAIKI — offset item dari
-    // layoutInfo diukur dari awal konten (setelah
-    // beforeContentPadding); ketiga rumus pemusatan kini memakai
-    // padding itu. Tanpa ini, worker closed-loop 10.23 konvergen
-    // ke titik tetap yang salah (tepi bawah daftar) dan verifikasi
-    // buta — dibuktikan video HP + source Compose 1.7.0.
     val lyricsFollowRequests =
         remember { Channel<Int>(Channel.CONFLATED) }
-    // Penerus target: hanya trySend (non-suspending) — restart-nya
-    // tidak pernah membatalkan gulir yang sedang berjalan.
     LaunchedEffect(activeLyricIndex, detailTab, t?.id) {
         if (detailTab == 1 && activeLyricIndex >= 0) {
             lyricsFollowRequests.trySend(activeLyricIndex)
@@ -1914,29 +1945,20 @@ fun NowPlayingScreen(
     }
     LaunchedEffect(detailTab, t?.id) {
         if (detailTab != 1) return@LaunchedEffect
-        // Ganti lagu / masuk tab: follow mulai dari nol, hold dibatalkan.
         var lastCenteredIndex = -1
         lyricsFollowHoldUntilMs = 0L
-        // Masuk tab di tengah lagu: langsung memusat (aturan 10.18).
         if (activeLyricIndex >= 0) {
             lyricsFollowRequests.trySend(activeLyricIndex)
         }
         val tolerancePx = with(density) { 16.dp.roundToPx() }
         for (firstTarget in lyricsFollowRequests) {
             if (firstTarget < 0) continue
-            // Lompatan baris >3 (seek) membatalkan hold — dinilai
-            // terhadap baris terakhir yang benar-benar dipusatkan.
             if (LyricsFollowState.isSeekJump(lastCenteredIndex, firstTarget)) {
                 lyricsFollowHoldUntilMs = 0L
             }
-            // Tunggu hold habis (diperpanjang bila pengguna terus
-            // menggeser) — tanpa merebut layar saat dibaca. Target
-            // TIDAK hilang selama menunggu: worker persisten.
             while (System.currentTimeMillis() < lyricsFollowHoldUntilMs) {
                 kotlinx.coroutines.delay(100)
             }
-            // Gabungkan target yang tiba selama hold: gulir SEKALI ke
-            // target terbaru, bukan sekali per baris yang terlewat.
             var target = firstTarget
             while (true) {
                 val newer = lyricsFollowRequests.tryReceive().getOrNull() ?: break
@@ -1948,20 +1970,11 @@ fun NowPlayingScreen(
                 }
             }
             if (target < 0) continue
-            // Gulir + verifikasi closed-loop: ulangi dari layout SEGAR
-            // sampai baris aktif di tengah. Satu tembakan tanpa
-            // verifikasi adalah cacat 10.22 — koreksi inilah yang
-            // menutupnya.
             var attempts = 0
             while (attempts <= LyricsFollowState.FOLLOW_MAX_CORRECTIONS) {
                 attempts++
                 val info = lyricsListState.layoutInfo
                 val viewportH = info.viewportSize.height
-                // v1.10.28: offset item diukur dari AWAL KONTEN
-                // (setelah beforeContentPadding) — basis pemusatan
-                // harus memakai padding ini, kalau tidak baris
-                // mendarat di tepi bawah dan verifikasi buta
-                // (cacat 10.19–10.27, video HP 23 Nov).
                 val beforePad = info.beforeContentPadding
                 if (viewportH <= 0) break
                 val visible = info.visibleItemsInfo
@@ -1973,18 +1986,11 @@ fun NowPlayingScreen(
                 ) {
                     break
                 }
-                // Tinggi item AKTUAL yang terukur; fallback = rata-rata
-                // item terlihat; terakhir = estimasi 1 baris dari
-                // lineHeight 28sp + padding vertikal 2×10dp (bukan
-                // 56dp tanpa dasar).
                 val itemH = activeItem?.size
                     ?: visible.map { it.size }.average().takeIf { it > 0 }?.toInt()
                     ?: with(density) { 28.sp.roundToPx() + 20.dp.roundToPx() }
                 try {
                     if (activeItem != null) {
-                        // Item aktif TERLIHAT — gulir berbasis jarak
-                        // terukur dengan tween eksplisit (FastOutSlowIn)
-                        // + durasi proporsional jarak (10.22).
                         val distance = LyricsFollowState.centerDistancePx(
                             activeItem.offset, activeItem.size, viewportH, beforePad,
                         )
@@ -1997,9 +2003,6 @@ fun NowPlayingScreen(
                             ),
                         )
                     } else {
-                        // Item aktif belum ter-layout (mis. lompatan
-                        // seek jauh): fallback jalur 10.19 — lompat ke
-                        // item dengan offset tengah.
                         lyricsListState.animateScrollToItem(
                             target,
                             LyricsFollowState.centerScrollOffset(viewportH, itemH, beforePad),
@@ -2009,25 +2012,21 @@ fun NowPlayingScreen(
                     throw e
                 } catch (_: Exception) {
                 }
-                // Beri layout pass untuk settle sebelum verifikasi ulang.
                 kotlinx.coroutines.delay(LyricsFollowState.FOLLOW_VERIFY_DELAY_MS)
             }
             lastCenteredIndex = target
         }
     }
 
-    // Prefetch artwork 2 lagu berikutnya (v1.6).
     LaunchedEffect(t?.id, currentIndex) {
         val upcoming = queue.drop(currentIndex + 1).take(2).mapNotNull { it.imageUrl }
         if (upcoming.isNotEmpty()) prefetchArtwork(context, upcoming)
     }
 
-    // RELATED: lagu lain dari artis yang sama (hasil pencarian YTM nyata).
     val ytmApi = remember { YoutubeMusicApi() }
     var related by remember { mutableStateOf<List<Track>>(emptyList()) }
     LaunchedEffect(t?.id) {
         related = emptyList()
-        // v1.10.19: jangan cari RELATED dari label tipe ("Video").
         if (t != null && isUsableArtist(t.artist)) {
             related = withContext(Dispatchers.IO) {
                 ytmApi.search(displayArtist(t.artist)).getOrDefault(emptyList())
@@ -2046,7 +2045,6 @@ fun NowPlayingScreen(
                 ),
         ) {
             Column(Modifier.fillMaxSize().statusBarsPadding().padding(20.dp)) {
-                // v1.10.1: tombol Back ARUS (varian gelap) — ganti chevron.
                 ArusBackButton(onClick = onBack, dark = true)
                 Spacer(Modifier.height(24.dp))
                 Text(
@@ -2064,8 +2062,6 @@ fun NowPlayingScreen(
             .fillMaxSize()
             .background(Brush.verticalGradient(listOf(bgTop, bgBottom))),
     ) {
-        // v1.10.26: field GETAR di belakang konten detail — mengalir
-        // saat lagu jalan, diam saat jeda (GetarField, seed lagu).
         if (CurrentTokens.flowField) {
             GetarField(
                 trackId = t.id,
@@ -2075,12 +2071,6 @@ fun NowPlayingScreen(
             )
         }
         Column(Modifier.fillMaxSize()) {
-            // ---- Bar atas: tombol Back + pill History + titik tiga ----
-            // v1.10.6 (CACAT 3): statusBarsPadding() DI DALAM latar
-            // gelap — bar tetap di bawah status bar, tapi tidak ada
-            // lagi celah terang di atas detail (Scaffold memberi
-            // top = 0 untuk layar ini; ikon status bar tetap terang
-            // lewat SystemBarAppearance di atas).
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -2088,16 +2078,8 @@ fun NowPlayingScreen(
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // v1.10.1: panah Back ARUS ganti chevron-bawah; perilaku
-                // sama (tutup detail → kembali ke layar sebelumnya).
-                // Bar ini dipakai mode penuh DAN mode header mini.
                 ArusBackButton(onClick = onBack, dark = true)
                 Spacer(Modifier.weight(1f))
-                // v1.10.18: pill "History" di slot toggle Song/Video
-                // yang dihapus — posisi/ukuran/gaya pill SAMA seperti
-                // toggle (tengah atas, sejajar Back + menu). Ketuk →
-                // sheet History (pola CommentsPanel). Mode Video
-                // dihapus total; detail kini Song-only.
                 Row(
                     Modifier
                         .clip(RoundedCornerShape(Corners.pill))
@@ -2116,20 +2098,9 @@ fun NowPlayingScreen(
                 }
             }
 
-            // v1.10.6: ganti MODE (penuh ↔ header mini) INSTAN.
-            // v1.10.24: isi panel antar tab di mode mini crossfade +
-            // geser 180ms (AnimatedContent) — state tiap tab tetap
-            // dipertahankan (scroll di-hoist, data keyed by track id)
-            // sehingga tidak ada reload saat pindah.
             Box(Modifier.weight(1f)) {
-                // v1.0.5: tab efektif — CHAPTERS (3) dijepit ke 0 bila
-                // lagu saat ini tidak membawa chapters.
                 val tab = effectiveDetailTab
                 if (!headerCompact) {
-                    // ============ TAMPILAN PENUH (awal dibuka) ============
-                    // Satu scroll: artwork → judul → pill → progress →
-                    // kontrol → TAB → daftar UP NEXT. Mengetuk tab
-                    // mana pun beralih ke header mini (v1.10.7).
                     key(t.id) {
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
@@ -2137,12 +2108,6 @@ fun NowPlayingScreen(
                         ) {
                             item {
                                 StaggerIn(index = 0, enabled = !detailIntroDone) {
-                                    // v1.10.24: napas artwork — skala halus
-                                    // 1.0↔1.035 selama lagu jalan; saat jeda
-                                    // kembali ke 1.0 dengan tween 450ms
-                                    // (tanpa lompatan). Reduced-motion: diam.
-                                    // graphicsLayer di Box bayangan: layout
-                                    // bounds (transisi hero) tidak berubah.
                                     val breatheScale = remember { Animatable(1f) }
                                     LaunchedEffect(isPlaying, reducedMotion) {
                                         if (DetailMotionSpec.breatheActive(
@@ -2210,7 +2175,6 @@ fun NowPlayingScreen(
                                                 corner = Corners.detailCover,
                                                 letterSize = 72.sp,
                                             )
-                                            // RASI: cincin orbit + titik mengorbit di tepi cover.
                                             OrbitRingOverlay()
                                         }
                                     }
@@ -2219,41 +2183,18 @@ fun NowPlayingScreen(
                             item {
                                 StaggerIn(index = 1, enabled = !detailIntroDone) {
                                     Column(Modifier.padding(horizontal = 20.dp)) {
-                                        // v1.10.7: 16dp (dulu 20dp) — bagian
-                                        // dari anggaran tinggi supaya tab muat
-                                        // dalam satu layar (lihat BUILD doc).
                                         Spacer(Modifier.height(16.dp))
                                         Text(
-                                            // v1.10.39: judul lagu TIDAK
-                                            // pernah di-caps (aturan
-                                            // displayCased) — BLOK/PASAR
-                                            // mengkapitalkan judul lagu
-                                            // di sini; hanya judul
-                                            // display/seksi yang boleh.
                                             t.title,
                                             fontSize = CurrentTokens.detailTitleSize,
                                             fontFamily = CurrentTokens.displayFont,
                                             letterSpacing = CurrentTokens.displayLetterSpacing,
-                                            // v1.8: lineHeight EKSPLISIT 42sp. Di HP user
-                                            // v1.7 dua baris judul tumpang tindih —
-                                            // leading default font Black di perangkat
-                                            // itu ternyata lebih rapat dari tinggi
-                                            // glyph; leading eksplisit memaksa jarak
-                                            // antar-baris aman apa pun font perangkat.
                                             lineHeight = 42.sp,
                                             fontWeight = FontWeight.Black,
                                             color = DetailTextPrimary,
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis,
                                         )
-                                        // v1.10.18: nama artis bisa diketuk →
-                                        // profil artis (artis pertama bila
-                                        // beberapa artis). Underline tipis
-                                        // sebagai indikasi halus; tipografi
-                                        // dan ukuran TIDAK berubah.
-                                        // v1.10.19: artis kosong/label tipe →
-                                        // "Unknown artist", TANPA underline,
-                                        // TANPA ketuk, TANPA navigasi profil.
                                         val headerArtist = displayArtist(t.artist)
                                         if (headerArtist.isBlank()) {
                                             Text(
@@ -2274,8 +2215,6 @@ fun NowPlayingScreen(
                                                     indication = ripple(color = DetailTextPrimary),
                                                     onClickLabel = "Open artist profile",
                                                     onClick = {
-                                                        // v1.0.5: episode podcast → halaman
-                                                        // acara, bukan profil artis.
                                                         val showBid = t.podcastShowBrowseId
                                                         if (t.isPodcastEpisode && showBid != null &&
                                                             onOpenPodcastShow != null
@@ -2298,12 +2237,6 @@ fun NowPlayingScreen(
                                                 ),
                                             )
                                         }
-                                        // v1.10.18: label sumber ("YouTube Music"
-                                        // + dot merah) DIHAPUS dari detail —
-                                        // app hanya memakai YouTube Music
-                                        // sejak v1.9, labelnya redundan
-                                        // (laporan HP user 20:58 WIB).
-                                        // Nama artis di atas tetap.
                                         if (t.album.isNotEmpty()) {
                                             Spacer(Modifier.height(4.dp))
                                             Text(
@@ -2312,10 +2245,6 @@ fun NowPlayingScreen(
                                                 color = DetailTextSecondary,
                                             )
                                         }
-                                        // v1.10.6: penanda LIVE sesi Jam
-                                        // (status + jumlah pendengar).
-                                        // v1.10.14: tap kembali ke layar
-                                        // utama (tempat kartu nempel Jam).
                                         if (jamUiState.active) {
                                             Spacer(Modifier.height(8.dp))
                                             JamLivePill(state = state, onClick = onBack)
@@ -2324,26 +2253,11 @@ fun NowPlayingScreen(
                                 }
                             }
                             item {
-                                // Baris pill aksi (v1.10.6, CACAT 2):
-                                // TANPA scroll horizontal — bobot membuat
-                                // keempat pill muat dalam lebar layar
-                                // (360dp) tanpa ada yang terpotong.
-                                // v1.10.44: Comments + Save jadi IKON
-                                // SAJA (screenshot user 26_yaki: teks
-                                // label dihapus, ikon + pill tetap) dan
-                                // pill sleep timer keempat memakai mesin
-                                // yang sama dengan Settings. Pill
-                                // Like/Dislike TIDAK berubah.
-                                // ANGKA like/komentar TIDAK ditampilkan:
-                                // tidak ada API asli yang mengembalikannya,
-                                // app dilarang mengarang angka (v1.7).
                                 StaggerIn(index = 2, enabled = !detailIntroDone) {
                                     Row(
                                         Modifier
                                             .fillMaxWidth()
                                             .padding(horizontal = 20.dp)
-                                            // v1.10.7: 12dp (dulu 16dp) —
-                                            // anggaran tinggi tab satu layar.
                                             .padding(top = 12.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
@@ -2369,11 +2283,6 @@ fun NowPlayingScreen(
                                                     state.store.setDisliked(t.id, true)
                                                     state.store.setDislikedTrack(t, true)
                                                     state.store.setLikedTrack(t, false)
-                                                    // v1.0.3: lagu yang sedang
-                                                    // diputar + tidak disukai =
-                                                    // lewati (di luar Jam saja —
-                                                    // onTrackDisliked menjaga
-                                                    // gerbangnya).
                                                     state.player.onTrackDisliked(t.id)
                                                 }
                                                 likeTick++
@@ -2408,13 +2317,7 @@ fun NowPlayingScreen(
                             item {
                                 StaggerIn(index = 3, enabled = !detailIntroDone) {
                                     Column(Modifier.padding(horizontal = 20.dp)) {
-                                        // v1.10.7: 16dp (dulu 20dp) —
-                                        // anggaran tinggi tab satu layar.
                                         Spacer(Modifier.height(16.dp))
-                                        // Garis Arus ABU (screenshot
-                                        // detail), bisa diklik/diseret seek.
-                                        // v1.10.24: lebih hadir (32dp/6dp)
-                                        // + amplitudo merespons main/jeda.
                                         ArusWaveProgress(
                                             progress = if (durationMs > 0) {
                                                 (positionMs.toFloat() / durationMs)
@@ -2423,9 +2326,6 @@ fun NowPlayingScreen(
                                                 0f
                                             },
                                             playing = isPlaying,
-                                            // v1.0.3: siaran live tidak
-                                            // bisa di-seek — onSeek null
-                                            // mematikan gesture wave.
                                             onSeek = if (t.isLive) {
                                                 null
                                             } else {
@@ -2445,9 +2345,6 @@ fun NowPlayingScreen(
                                             height = 32.dp,
                                             amplitude = DetailMotionSpec.WAVE_AMP_PLAYING_DP.dp,
                                             responsiveAmplitude = true,
-                                            // v1.0.3: tick penanda segmen
-                                            // SponsorBlock (awal tiap
-                                            // segmen yang dilewati).
                                             markers = if (durationMs > 0) {
                                                 segments.map {
                                                     (it.startSec * 1000.0 / durationMs)
@@ -2467,19 +2364,12 @@ fun NowPlayingScreen(
                                             )
                                             Spacer(Modifier.weight(1f))
                                             Text(
-                                                // v1.0.3: siaran live
-                                                // menampilkan LIVE, bukan
-                                                // durasi (tidak ada).
                                                 if (t.isLive) "LIVE" else formatMs(durationMs),
                                                 fontFamily = FontFamily.Monospace,
                                                 fontSize = 12.sp,
                                                 color = DetailTextSecondary,
                                             )
                                         }
-                                        // v1.0.3: chip Undo lompatan
-                                        // SponsorBlock — 6 detik (pemutar
-                                        // menghapusnya sendiri), hanya
-                                        // untuk lagu yang dilompati.
                                         skipUndo?.let { undo ->
                                             if (undo.trackId == t.id) {
                                                 Spacer(Modifier.height(8.dp))
@@ -2517,9 +2407,6 @@ fun NowPlayingScreen(
                                             Modifier.fillMaxWidth(),
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
-                                            // v1.10.24: skala tekan + tint
-                                            // animasi + titik aktif
-                                            // (DetailTransportButton).
                                             DetailTransportButton(
                                                 icon = Icons.Filled.Shuffle,
                                                 contentDescription = "Shuffle",
@@ -2552,11 +2439,6 @@ fun NowPlayingScreen(
                                                 iconSize = 34.dp,
                                                 tint = DetailTextPrimary,
                                             )
-                                            // v1.10.24: tanpa pembungkus key
-                                            // di sekelilingnya — morph ikon
-                                            // di BigPlayButton butuh
-                                            // komposisi yang bertahan antar
-                                            // toggle.
                                             BigPlayButton(
                                                 isPlaying = isPlaying,
                                                 onClick = {
@@ -2602,10 +2484,6 @@ fun NowPlayingScreen(
                                                 active = repeat != PlayerManager.RepeatMode.OFF,
                                             )
                                         }
-                                        // v1.0.5: tombol kecepatan putar —
-                                        // di tengah di bawah kontrol, HANYA
-                                        // di luar sesi Jam (drift Jam yang
-                                        // memiliki rate saat sesi aktif).
                                         if (!jamUiState.active) {
                                             Spacer(Modifier.height(2.dp))
                                             Box(
@@ -2653,10 +2531,6 @@ fun NowPlayingScreen(
                                                         text = "Try again",
                                                         onClick = { state.player.retryCurrent() },
                                                     )
-                                                    // v1.0.3: rincian
-                                                    // kegagalan — apa yang
-                                                    // dicoba + kenapa gagal
-                                                    // (dialog Track info).
                                                     Spacer(Modifier.width(12.dp))
                                                     TextButton(
                                                         onClick = { showTrackInfo = true },
@@ -2671,15 +2545,10 @@ fun NowPlayingScreen(
                                                 }
                                             }
                                         }
-                                        // v1.10.7: 12dp (dulu 16dp) — anggaran
-                                        // tinggi supaya tab muat satu layar.
                                         Spacer(Modifier.height(12.dp))
                                     }
                                 }
                             }
-                            // ---- Tab (di tengah, di atas daftar) ----
-                            // Mengetuk tab = masuk mode header mini.
-                            // v1.10.24: ikut intro berjenjang (indeks 5).
                             item {
                                 StaggerIn(index = 5, enabled = !detailIntroDone) {
                                     DetailTabsRow(
@@ -2689,19 +2558,70 @@ fun NowPlayingScreen(
                                     )
                                 }
                             }
-                            // ---- Daftar UP NEXT (drag-to-reorder) ----
-                            // v1.10.10: selama sesi Jam aktif, daftar
-                            // ini MENCERMINKAN session queue (sama
-                            // dengan dialog Jam) — bukan antrean lokal.
-                            // Tanpa reorder + tanpa "View full queue"
-                            // (daftar sesi sudah lengkap di dialog).
+                            item {
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            "Private session",
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = DetailTextPrimary,
+                                        )
+                                        Text(
+                                            if (jamUiState.active) {
+                                                if (privateOn) {
+                                                    "Private session — Jam plays won't shape your taste"
+                                                } else {
+                                                    "Private session off — Jam plays will shape your taste"
+                                                }
+                                            } else {
+                                                "Plays won't be recorded in your taste or history."
+                                            },
+                                            fontSize = 13.sp,
+                                            color = DetailTextSecondary,
+                                        )
+                                    }
+                                    Switch(
+                                        checked = privateOn,
+                                        onCheckedChange = {
+                                            state.player.setPrivateSessionForCurrentContext(it)
+                                        },
+                                    )
+                                }
+                            }
+                            if (!jamUiState.active && autoplayQueueNp.isNotEmpty() &&
+                                autoplaySeedNp != null
+                            ) {
+                                item {
+                                    Column(
+                                        Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                                    ) {
+                                        Text(
+                                            "Autoplay — based on ${autoplaySeedNp!!.title}",
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = DetailTextPrimary,
+                                        )
+                                        autoplayReasonNp?.let { reason ->
+                                            Text(
+                                                reason,
+                                                fontSize = 13.sp,
+                                                color = DetailTextSecondary,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                             if (jamUiState.active) {
                                 val sessionUpcoming = jamUiState.upcomingQueue
                                 val sessionKeys = occurrenceKeys(
                                     sessionUpcoming.map { it.key },
                                 )
-                                // v1.10.21: bar aksi menempel saat mode
-                                // seleksi; tombol Select saat tidak.
                                 if (detailSelection.modeActive) {
                                     stickyHeader {
                                         SelectionActionBar(
@@ -2774,8 +2694,6 @@ fun NowPlayingScreen(
                                                         )
                                                     }
                                                 },
-                                                // v1.10.36: susun ulang Up Next sesi (host
-                                                // langsung, tamu lewat permintaan ke host).
                                                 onMoveSessionItem = { from, to ->
                                                     val moved = sessionUpcoming.toMutableList().apply {
                                                         add(to, removeAt(from))
@@ -2795,8 +2713,6 @@ fun NowPlayingScreen(
                                 }
                             } else {
                                 val upcoming = queue.drop(currentIndex + 1).take(5)
-                                // v1.10.21: bar aksi menempel saat mode
-                                // seleksi; tombol Select saat tidak.
                                 if (detailSelection.modeActive) {
                                     stickyHeader {
                                         SelectionActionBar(
@@ -2856,7 +2772,6 @@ fun NowPlayingScreen(
                                                 },
                                                 onPlayAt = { idx -> state.player.playAt(idx) },
                                                 haptic = haptic,
-                                                // v1.10.21: swipe mati saat mode seleksi.
                                                 onSwipeRemove = if (detailSelection.modeActive) null else swipeHandler,
                                                 selectionState = detailSelection,
                                                 durations = state.durations,
@@ -2868,8 +2783,6 @@ fun NowPlayingScreen(
                                     Column(
                                         Modifier
                                             .fillMaxWidth()
-                                            // v1.10.24: 8dp (dulu 12dp) —
-                                            // aksi menempel ke empty state.
                                             .padding(vertical = 8.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                     ) {
@@ -2879,13 +2792,6 @@ fun NowPlayingScreen(
                                     }
                                     Spacer(Modifier.height(16.dp))
                                 }
-                                // v1.0.3: seksi Radio — HANYA di luar
-                                // Jam (cabang ini memang non-Jam).
-                                // Daftar TERPISAH dari antrean user:
-                                // tanpa reorder/swipe, ketuk = putar
-                                // lagu radio itu; lagu yang sedang
-                                // diputar ditandai; "Stop radio"
-                                // menghentikan radio sepenuhnya.
                                 if (radioActive) {
                                     item {
                                         Column(
@@ -2918,12 +2824,6 @@ fun NowPlayingScreen(
                                                     Modifier.fillMaxWidth(),
                                                     verticalAlignment = Alignment.CenterVertically,
                                                 ) {
-                                                    // Penanda lagu radio
-                                                    // yang sedang diputar:
-                                                    // titik kecil di depan
-                                                    // baris (tanpa reorder/
-                                                    // swipe — bukan antrean
-                                                    // user).
                                                     if (rIndex == radioIndex) {
                                                         Box(
                                                             Modifier
@@ -2953,17 +2853,7 @@ fun NowPlayingScreen(
                         }
                     }
                 } else {
-                    // ============ HEADER MINI + PANEL (semua tab, v1.10.7) ====
-                    // Mini-header kompak YANG SAMA untuk UP NEXT, LYRICS,
-                    // dan RELATED: kartu thumbnail + judul/artis + tombol
-                    // play, lalu baris tab, lalu isi tab. Ketuk kartu
-                    // header = kembali ke tampilan penuh.
                     Column(Modifier.fillMaxSize()) {
-                        // Panel header mini — sudut atas membulat,
-                        // berisi cover + judul/artis + tombol play.
-                        // Ketuk header kembali ke tampilan penuh.
-                        // v1.10.31: latar menganimasikan mengikuti warna
-                        // artwork (sama seperti panel di bawahnya).
                         val miniHeaderBg by animateColorAsState(
                             targetValue = detailPanelColors?.miniHeader
                                 ?: DetailMiniHeaderBg,
@@ -2995,8 +2885,6 @@ fun NowPlayingScreen(
                                             },
                                             indication = ripple(color = DetailTextPrimary),
                                             onClickLabel = "Back to full view",
-                                            // v1.10.7: satu-satunya jalan
-                                            // kembali ke tampilan penuh.
                                             onClick = { detailTab = 0; headerCompact = false },
                                         )
                                         .padding(
@@ -3019,9 +2907,6 @@ fun NowPlayingScreen(
                                             color = DetailTextPrimary,
                                             maxLines = 1,
                                         )
-                                        // v1.10.19: sama seperti header penuh —
-                                        // kosong/label → "Unknown artist"
-                                        // tanpa underline/ketuk/navigasi.
                                         val miniHeaderArtist = displayArtist(t.artist)
                                         if (miniHeaderArtist.isBlank()) {
                                             Text(
@@ -3044,8 +2929,6 @@ fun NowPlayingScreen(
                                                     indication = ripple(color = DetailTextPrimary),
                                                     onClickLabel = "Open artist profile",
                                                     onClick = {
-                                                        // v1.0.5: episode podcast → halaman
-                                                        // acara, bukan profil artis.
                                                         val showBid = t.podcastShowBrowseId
                                                         if (t.isPodcastEpisode && showBid != null &&
                                                             onOpenPodcastShow != null
@@ -3078,8 +2961,6 @@ fun NowPlayingScreen(
                                         },
                                         modifier = Modifier.size(48.dp),
                                     ) {
-                                        // v1.10.24: morph yang sama dengan
-                                        // tombol play besar.
                                         MorphPlayPauseIcon(
                                             isPlaying = isPlaying,
                                             tint = DetailTextPrimary,
@@ -3094,16 +2975,9 @@ fun NowPlayingScreen(
                                 )
                             }
                         }
-                        // Panel lembar sudut membulat (warna per tab).
-                        // v1.10.24: latar menganimasikan antar tab
-                        // (300ms); isi panel crossfade + geser 8dp.
-                        // State tiap tab tetap di-hoist (tidak reload).
                         val detailTokens = CurrentTokens
                         val detailEasing = themeEasing(detailTokens)
                         val panelBg by animateColorAsState(
-                            // v1.10.31: satu warna turunan artwork untuk
-                            // semua tab; tanpa artwork, kembali ke warna
-                            // tetap per tab seperti sebelumnya.
                             targetValue = detailPanelColors?.panel
                                 ?: if (tab == 1) DetailLyricsCardBg
                                 else DetailRelatedPanelBg,
@@ -3152,9 +3026,6 @@ fun NowPlayingScreen(
                                 label = "detailTabPanel",
                             ) { panelTab ->
                                 when (panelTab) {
-                                // v1.10.7: UP NEXT memakai panel yang
-                                // sama strukturnya dengan tab lain di
-                                // mode mini-header (bukan tampilan penuh).
                                 0 -> UpNextCompactPanel(
                                     queue = queue,
                                     currentIndex = currentIndex,
@@ -3188,8 +3059,6 @@ fun NowPlayingScreen(
                                             )
                                         }
                                     },
-                                    // v1.10.36: susun ulang Up Next sesi (host langsung,
-                                    // tamu lewat permintaan ke host).
                                     onMoveSessionItem = { from, to ->
                                         val moved = jamUiState.upcomingQueue.toMutableList().apply {
                                             add(to, removeAt(from))
@@ -3198,7 +3067,6 @@ fun NowPlayingScreen(
                                             showToast(context, msg)
                                         }
                                     },
-                                    // v1.10.21: multi-select panel mini.
                                     selectionState = detailSelection,
                                     onBulkAddToQueue = { selected ->
                                         val added = state.player.addTracksToQueue(selected)
@@ -3219,12 +3087,8 @@ fun NowPlayingScreen(
                                     lyricsTried = lyricsTried,
                                     activeLyricIndex = activeLyricIndex,
                                     lyricsListState = lyricsListState,
-                                    // v1.0.4: posisi EFEKTIF (offset) untuk
-                                    // highlight kata; baris aktif sudah
-                                    // memakai nilai yang sama di atas.
                                     positionMs = effectiveLyricPositionMs,
                                     kind = lyricsKind,
-                                    source = lyricsSource,
                                     track = t,
                                     store = state.store,
                                     sourcePref = lyricsSourceEnum,
@@ -3239,23 +3103,7 @@ fun NowPlayingScreen(
                                     onOffsetSaved = { lyricsPrefsTick++ },
                                     onOpenFullscreen = { showLyricsFullscreen = true },
                                     onShare = { shareTrack(context, t) },
-                                    // v1.10.16: kartu lirik — render di
-                                    // background, gagal = toast jujur.
-                                    onShareLyricCard = {
-                                        lyricShareScope.launch {
-                                            val ok = LyricCard.share(
-                                                context, t, lyricsKind, lyrics,
-                                                activeLyricIndex, lyricsSource,
-                                            )
-                                            if (!ok) {
-                                                showToast(
-                                                    context,
-                                                    "Couldn't create the lyric card.",
-                                                )
-                                            }
-                                        }
-                                    },
-                                    // v1.10.19: sentuhan manual menahan follow.
+                                    onShareLyricCard = { showLyricPicker = true },
                                     onTouchDown = onLyricsTouchDown,
                                     onTouchUp = onLyricsTouchUp,
                                 )
@@ -3265,8 +3113,6 @@ fun NowPlayingScreen(
                                     state = state,
                                     scrollState = relatedScrollState,
                                 )
-                                // v1.0.5: CHAPTERS — hanya tercapai bila
-                                // chapters termuat (tab dijepit bila tidak).
                                 3 -> ChaptersPanel(
                                     chapters = chapters.orEmpty(),
                                     positionMs = positionMs,
@@ -3297,8 +3143,6 @@ fun NowPlayingScreen(
     if (showComments) {
         CommentsPanel(track = t, ytmApi = state.ytmApi, onDismiss = { showComments = false })
     }
-    // v1.0.3: dialog info lagu — dari tombol "Details" di kotak
-    // error (jejak kegagalan resolve) + aksi "Track info" di sheet.
     if (showTrackInfo) {
         TrackInfoDialog(
             track = t,
@@ -3306,17 +3150,44 @@ fun NowPlayingScreen(
             onDismiss = { showTrackInfo = false },
         )
     }
-    // v1.0.4: lirik fullscreen — daftar sendiri, follow memakai rumus
-    // pemusatan yang sama (LyricsFollowState), gaya Standard/Large.
     if (showLyricsFullscreen) {
         LyricsFullscreenDialog(
             lyrics = lyrics,
             kind = lyricsKind,
-            source = lyricsSource,
             activeLyricIndex = activeLyricIndex,
             positionMs = effectiveLyricPositionMs,
             lyricsEdited = lyricsEdited,
             onDismiss = { showLyricsFullscreen = false },
+        )
+    }
+    if (showLyricPicker) {
+        LyricCardPickerDialog(
+            track = t,
+            lyrics = lyrics,
+            kind = lyricsKind,
+            source = lyricsSource,
+            activeLyricIndex = activeLyricIndex,
+            onDismiss = { showLyricPicker = false },
+            initialDesign = state.store.lyricCardDesign,
+            onShare = { chosenIndices, style, design ->
+                showLyricPicker = false
+                state.store.lyricCardDesign = design
+                lyricShareScope.launch {
+                    val ok = LyricCard.share(
+                        context, t, lyricsKind, lyrics,
+                        activeLyricIndex, lyricsSource,
+                        chosenIndices = chosenIndices,
+                        style = style,
+                        design = design,
+                    )
+                    if (!ok) {
+                        showToast(
+                            context,
+                            "Couldn't create the lyric card.",
+                        )
+                    }
+                }
+            },
         )
     }
     if (showHistory && t != null) {
@@ -3336,10 +3207,6 @@ fun NowPlayingScreen(
             },
         )
     }
-    // v1.10.44: dialog sleep timer — pilihan menit yang SAMA dengan
-    // Settings (Playback) dan memanggil mesin yang sama
-    // (setSleepTimer); Off membatalkan. Status hidup dibaca dari
-    // endsAtMs mesin, jadi dialog ini dan Settings selalu sepakat.
     if (showSleepTimer) {
         AlertDialog(
             onDismissRequest = { showSleepTimer = false },
@@ -3393,8 +3260,6 @@ fun NowPlayingScreen(
                             }
                         }
                     }
-                    // v1.0.5: berhenti di akhir lagu/episode saat ini
-                    // (mode mesin yang sama — tanpa menit).
                     Spacer(Modifier.height(8.dp))
                     Row(Modifier.fillMaxWidth()) {
                         Box(
@@ -3427,8 +3292,6 @@ fun NowPlayingScreen(
             },
         )
     }
-    // v1.0.5: dialog kecepatan putar (tombol "Speed:" di bawah
-    // kontrol + TrackSheet + Settings memakai SpeedDialog yang sama).
     if (showSpeedDialog) {
         com.sonara.app.ui.SpeedDialog(
             currentRate = userRate,
@@ -3439,7 +3302,6 @@ fun NowPlayingScreen(
             },
         )
     }
-    // v1.10.21: sheet simpan banyak lagu — menutup sheet keluar mode.
     detailBulkSave?.let { bulkTracks ->
         SaveTracksToPlaylistSheet(
             tracks = bulkTracks,
@@ -3452,12 +3314,6 @@ fun NowPlayingScreen(
     }
 }
 
-/**
- * Tombol transport detail (v1.10.24): skala tekan spring +
- * tint menganimasikan 200ms + titik aktif 4dp di bawah ikon
- * (shuffle/repeat). Klik = lambda pemanggil persis seperti
- * IconButton sebelumnya (guardedPlayback + haptic di pemanggil).
- */
 @Composable
 private fun DetailTransportButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
@@ -3527,12 +3383,6 @@ private fun DetailTransportButton(
     }
 }
 
-/**
- * Pill Like/Dislike gabungan di baris pill detail (rekonstruksi
- * v1.10.18: definisi aslinya ikut terhapus saat penghapusan mode Video
- * dihapus — perilaku dipulihkan dari call site + DetailPill:
- * satu pill 48dp, dua paruh ketuk ThumbUp/ThumbDown, tanpa angka).
- */
 @Composable
 private fun DetailLikePill(
     modifier: Modifier = Modifier,
@@ -3542,7 +3392,6 @@ private fun DetailLikePill(
     onDislike: () -> Unit,
 ) {
     val haptic = rememberHaptic()
-    // v1.10.24: skala tekan per paruh (spring) — respons sentuh.
     val likeInteraction = remember { MutableInteractionSource() }
     val dislikeInteraction = remember { MutableInteractionSource() }
     val likePressed by likeInteraction.collectIsPressedAsState()
@@ -3629,21 +3478,7 @@ private fun DetailLikePill(
     }
 }
 
-/**
- * Baris 3 tab detail (rekonstruksi v1.10.18 — lihat DetailLikePill):
- * tombol DetailTabButton yang sudah ada, selebar layar.
- * v1.10.24: SATU indikator yang BERGESER antar tab (bukan underline
- * per tombol yang muncul/hilang) — offset dianimasikan 300ms
- * FastOutSlowIn, instan saat reduced-motion. Garis dasar 1dp tetap.
- */
 @Composable
-/**
- * Baris tab detail (v1.0.5): 3 tab (UP NEXT/LYRICS/RELATED) atau 4
- * bila [showChapters] true (CHAPTERS ke-4, untuk episode/konten
- * panjang yang respons /next-nya membawa panel chapters). Lebar tab
- * dan indeks indikator mengikuti [tabCount] — rumus indikator
- * (DetailMotionSpec.tabIndicatorIndex) tetap yang lama.
- */
 private fun DetailTabsRow(
     selected: Int,
     onSelect: (Int) -> Unit,
@@ -3699,7 +3534,6 @@ private fun DetailTabsRow(
                     )
                 }
             }
-            // Zona indikator 3dp: garis dasar + indikator geser.
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -3725,13 +3559,6 @@ private fun DetailTabsRow(
     }
 }
 
-/**
- * Panel CHAPTERS (v1.0.5): daftar chapter dari panel
- * macro-markers /next (judul + waktu mulai verbatim). Chapter aktif
- * (dari posisi putar) ditebalkan; ketuk chapter = lompat ke waktu
- * mulai (seek sudah di-guard pemanggil untuk Jam). Waktu tampil
- * format M:SS/H:MM:SS dari ms — tanpa angka yang dikarang.
- */
 @Composable
 private fun ChaptersPanel(
     chapters: List<Chapter>,
@@ -3806,7 +3633,6 @@ private fun DetailModeChip(label: String, selected: Boolean, onClick: () -> Unit
     }
 }
 
-/** Tombol tab detail — label + skala tekan; underline-nya milik DetailTabsRow (indikator geser). */
 @Composable
 private fun DetailTabButton(
     label: String,
@@ -3863,7 +3689,6 @@ private fun DetailTabButton(
     }
 }
 
-/** Satu pill aksi di baris pill detail (Like / Dislike / Komentar / Save). */
 @Composable
 private fun DetailPill(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
@@ -3871,14 +3696,10 @@ private fun DetailPill(
     active: Boolean = false,
     popKey: Boolean = false,
     hapticKind: HapticKind = HapticKind.Tap,
-    // v1.10.44: true = hanya ikon (tanpa teks label); bentuk, latar,
-    // tinggi, dan aksi pill tidak berubah. Label tetap jadi
-    // contentDescription ikon + onClickLabel (aksesibilitas).
     iconOnly: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    // Like pop meletup saat berubah jadi disukai (hormat reduced-motion).
     val reducedMotion = rememberReducedMotion()
     val haptic = rememberHaptic()
     val pop = remember { Animatable(1f) }
@@ -3894,7 +3715,6 @@ private fun DetailPill(
             )
         }
     }
-    // v1.10.24: skala tekan (spring) — respons sentuh di seluruh pill.
     val pressInteraction = remember { MutableInteractionSource() }
     val pressPressed by pressInteraction.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
@@ -3925,11 +3745,6 @@ private fun DetailPill(
         contentAlignment = Alignment.Center,
     ) {
         Row(
-            // v1.10.39: padding 6dp (dulu 8dp) + ikon 16dp (dulu 18dp)
-            // + letterSpacing 0 eksplisit — "Comments" terpotong di
-            // SEMUA tema pada layar 320–360dp (diukur metrik font
-            // asli, harness139: 19 kegagalan → 0). Klaim 10.24 bahwa
-            // label muat ternyata salah untuk font tema yang lebar.
             Modifier.padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -3958,15 +3773,6 @@ private fun DetailPill(
     }
 }
 
-/**
- * Pill sleep timer di baris pill detail (v1.10.44): jalan pintas
- * satu ketuk ke mesin yang sama dengan Settings → Playback
- * (`PlayerManager.setSleepTimer`, v1.10.6 — TIDAK ada mesin
- * kedua). Nonaktif = ikon bulan saja; aktif = ikon + sisa waktu
- * ("24m", dihitung [sleepRemainingLabel] dari endsAtMs mesin,
- * diperbarui tiap 30 detik). Ketuk membuka dialog pilihan menit
- * (milik pemanggil). Bentuk/latar/tinggi mengikuti [DetailPill].
- */
 @Composable
 private fun DetailSleepPill(
     endsAtMs: Long?,
@@ -3983,7 +3789,6 @@ private fun DetailSleepPill(
     }
     val remaining = sleepRemainingLabel(endsAtMs, nowMs)
     val active = remaining != null
-    // v1.10.24: skala tekan (spring) — sama dengan DetailPill.
     val pressInteraction = remember { MutableInteractionSource() }
     val pressPressed by pressInteraction.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
@@ -4039,7 +3844,6 @@ private fun DetailSleepPill(
     }
 }
 
-/** Baris lagu di atas background gelap detail (UP NEXT / RELATED) — badge E di depan nama artis (screenshot). */
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
 private fun DetailTrackRow(
@@ -4048,23 +3852,16 @@ private fun DetailTrackRow(
     modifier: Modifier = Modifier,
     onAddToQueue: (() -> Unit)? = null,
     showDuration: Boolean = false,
-    /** Multi-select (v1.10.21): lencana centang + interaksi ketuk. */
     selected: Boolean = false,
-    /** Long-press masuk mode seleksi; null = perilaku lama (tanpa long-press). */
     onLongClick: (() -> Unit)? = null,
-    /** Durasi per videoId (v1.10.31) — baris UP NEXT ikut cache lookupVideo. */
     durations: TrackDurations? = null,
 ) {
-    // Durasi tampil: bawaan track bila ada, else cache. Gate showDuration
-    // dipertahankan: tanpa durasi nyata, tidak ada placeholder.
     val durationCache by (durations?.cache
         ?: remember { kotlinx.coroutines.flow.MutableStateFlow(emptyMap<String, Long>()) })
         .collectAsState()
     val shownDurationMs = track.durationMs.takeIf { it > 0 }
         ?: (durationCache[track.youtubeVideoId] ?: 0L)
     LaunchedEffect(track.youtubeVideoId, durations) {
-        // Hanya minta lookup bila durasinya benar-benar ditampilkan:
-        // baris Jam (showDuration=false) tidak memicu request.
         if (showDuration && durations != null && track.durationMs <= 0) {
             durations.request(track.youtubeVideoId)
         }
@@ -4139,7 +3936,6 @@ private fun DetailTrackRow(
                 }
                 Text(
                     text = run {
-                        // v1.10.19: sama seperti TrackRow (label → kosong).
                         val artistText = displayArtist(track.artist)
                         when {
                             track.album.isNotBlank() && artistText.isNotBlank() ->
@@ -4176,16 +3972,6 @@ private fun DetailTrackRow(
     }
 }
 
-/**
- * Pratinjau UP NEXT yang bisa digeser urutannya (v1.6).
- *
- * Tahan baris sampai terangkat (getar long-press), seret ke posisi
- * baru — garis oranye menandai posisi drop — lalu lepas: antrean
- * langsung dipindah via moveQueue. Posisi jari dihitung dari delta
- * seret (tahan terhadap transformasi), target dari tinggi baris yang
- * terukur. Scroll luar tidak berebut gesture: seret baru dimulai
- * setelah long-press, gesek biasa tetap scroll.
- */
 @Composable
 private fun ReorderableUpcoming(
     upcoming: List<Track>,
@@ -4193,15 +3979,8 @@ private fun ReorderableUpcoming(
     onMove: (Int, Int) -> Unit,
     onPlayAt: (Int) -> Unit,
     haptic: (HapticKind) -> Unit,
-    /** Swipe-hapus (v1.10.16): (indeks absolut, lagu). Null = swipe nonaktif. */
     onSwipeRemove: ((Int, Track) -> Unit)? = null,
-    /**
-     * Multi-select (v1.10.21). Long-press dimiliki drag-to-reorder,
-     * jadi masuk mode HANYA lewat tombol Select di layar detail;
-     * saat mode aktif drag dinonaktifkan dan ketuk = toggle.
-     */
     selectionState: com.sonara.app.ui.SelectionState? = null,
-    /** Durasi per videoId (v1.10.31) — baris UP NEXT ikut cache lookupVideo. */
     durations: TrackDurations? = null,
 ) {
     val selecting = selectionState?.modeActive == true
@@ -4210,12 +3989,7 @@ private fun ReorderableUpcoming(
     var dropTarget by remember { mutableStateOf<Int?>(null) }
     var rowHeightPx by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     var listTopPx by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    // Posisi atas tiap baris (koordinat jendela), untuk menghitung
-    // posisi jari absolut saat drag dimulai.
     val rowTops = remember { HashMap<String, Float>() }
-    // Posisi atas tiap GAGANG seret (v1.10.36) — sama dengan atas
-    // baris bila gagang setinggi baris, dicatat terpisah supaya
-    // posisi jari tetap benar apa pun penempatan gagangnya.
     val handleTops = remember { HashMap<String, Float>() }
     var dragStartFingerY by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
 
@@ -4231,10 +4005,6 @@ private fun ReorderableUpcoming(
         return ((fingerY - listTopPx) / h).toInt()
             .coerceIn(0, upcoming.lastIndex)
     }
-    // v1.10.36: callback drag dipakai DUA pemicu — long-press baris
-    // (perilaku lama) DAN gagang seret yang terlihat (baru). Keduanya
-    // menulis state drag yang sama; gagang hidup di luar kotak swipe
-    // supaya gestur vertikalnya tidak berebut dengan swipe-hapus.
     fun beginDrag(uid: String, offset: Int, fingerY: Float) {
         draggingUid = uid
         dragDeltaY = 0f
@@ -4266,23 +4036,9 @@ private fun ReorderableUpcoming(
     ) {
         Column(Modifier.fillMaxWidth()) {
             for ((offset, next) in upcoming.withIndex()) {
-                // v1.10.20: key per queueUid — WAJIB. Tanpa key, slot
-                // Column dipakai ulang secara posisional: dismissState
-                // (EndToStart) baris yang dihapus diwarisi baris
-                // berikutnya → ghost bar merah + ikon stay (laporan HP
-                // 23:09 WIB; lagu-nya sendiri benar-benar terhapus).
-                // Dengan key, composable baris yang dihapus ikut
-                // di-dispose bersama dismissState-nya.
                 key(next.queueUid) {
                 val uid = next.queueUid
                 val dragging = draggingUid == uid
-                // Visual baris (translasi + bayangan saat diseret)
-                // menempel di wadah Row [gagang + konten], supaya
-                // gagang ikut terangkat bersama barisnya. Mekanik
-                // swipe/Undo/drag + key per queueUid TIDAK berubah
-                // (v1.10.20: key WAJIB — tanpa key, slot Column
-                // dipakai ulang secara posisional dan dismissState
-                // baris yang dihapus diwarisi baris berikutnya).
                 val rowVisualModifier = Modifier
                     .onGloballyPositioned { coords ->
                         rowTops[uid] = coords.boundsInWindow().top
@@ -4295,11 +4051,8 @@ private fun ReorderableUpcoming(
                     }
                     .shadow(if (dragging) 8.dp else 0.dp, RoundedCornerShape(Corners.small))
                     .zIndex(if (dragging) 1f else 0f)
-                // Gestur long-press baris (perilaku lama, dipertahankan).
                 val rowGestureModifier = Modifier
                     .pointerInput(uid, selecting) {
-                        // v1.10.21: drag mati saat mode seleksi —
-                        // long-press tidak boleh mencuri ketuk-toggle.
                         if (selecting) return@pointerInput
                         detectDragGesturesAfterLongPress(
                             onDragStart = { down ->
@@ -4313,9 +4066,6 @@ private fun ReorderableUpcoming(
                             },
                         )
                     }
-                // Gagang seret yang terlihat (v1.10.36): pemicu drag
-                // kedua, di luar kotak swipe. Disembunyikan saat mode
-                // seleksi (ketuk = toggle).
                 val handleModifier = if (selecting) {
                     Modifier
                 } else {
@@ -4368,8 +4118,6 @@ private fun ReorderableUpcoming(
                         }
                     }
                     Box(Modifier.weight(1f)) {
-                        // v1.10.16: swipe-hapus — baris ini semuanya "upcoming"
-                        // (bukan lagu berjalan), jadi semuanya bisa digeser.
                         if (onSwipeRemove != null) {
                             com.sonara.app.ui.SwipeToDismissDelete(
                                 onDismissed = {
@@ -4386,7 +4134,6 @@ private fun ReorderableUpcoming(
                 }
             }
         }
-        // Garis indikator posisi drop.
         val target = dropTarget
         if (draggingUid != null && target != null && rowHeightPx > 0f) {
             Box(
@@ -4401,48 +4148,18 @@ private fun ReorderableUpcoming(
     }
 }
 
-/**
- * Daftar UP NEXT selama sesi Jam aktif (v1.10.10): mencerminkan
- * session queue — daftar yang SAMA dengan dialog Jam (lagu sama,
- * urutan sama, dari [com.sonara.app.data.upcomingJamQueue]), bukan
- * antrean lokal. Tanpa "View full queue" (daftar sesi sudah lengkap
- * di dialog Jam). Ketuk baris = mainkan lagu itu di sesi: host
- * melompat langsung, tamu mengirim permintaan lompat ke host
- * (v1.10.34 — tamu tidak pernah memutar lokal).
- *
- * v1.10.36: SUSUN ULANG lewat gagang seret ([ReorderableColumn]) —
- * host menyusun langsung, tamu lewat permintaan reorder ke host,
- * kedua HP konvergen lewat snapshot. Gagang satu-satunya pemicu drag
- * (ketuk baris + long-press seleksi tidak terganggu). Lagu berjalan
- * tidak ada di daftar ini, jadi tidak bisa dipindah. Baris dikunci
- * push key antrean sesi (stabil melewati lompat/autoplay/reorder,
- * supaya pelacakan konsumsi per kunci tidak rusak).
- */
 @Composable
 private fun SessionUpNextList(
     items: List<JamQueueItem>,
-    /**
-     * True bila client ini TAMU di sesi aktif — routing lompat +
-     * visibilitas hapus memakai PERAN, bukan [guestLocked]
-     * (v1.10.42: saat kontrol bersama NYALA, guestLocked false tapi
-     * tamu tetap harus minta lompat + tetap tidak melihat hapus).
-     */
     isGuest: Boolean,
-    /** Host: lompat sesi ke item. */
     onPlaySessionItem: (JamQueueItem) -> Unit,
-    /** Tamu: minta host melompat ke item. */
     onRequestSessionJump: (JamQueueItem) -> Unit,
-    /** Hapus item (v1.10.18, host saja). Null = tombol hapus tidak tampil (tamu). */
     onRemoveSessionItem: ((JamQueueItem) -> Unit)? = null,
-    /** Multi-select (v1.10.21): kunci per kunci antrean sesi. */
     selectionState: com.sonara.app.ui.SelectionState? = null,
     selectionKeys: List<String> = emptyList(),
-    /** Susun ulang (v1.10.36): (dari, ke) dalam [items]. Null = tanpa reorder. */
     onMoveSessionItem: ((Int, Int) -> Unit)? = null,
 ) {
     val selecting = selectionState?.modeActive == true
-    // v1.10.21: drag mati saat mode seleksi (gagang disembunyikan,
-    // ketuk = toggle) — pola yang sama dengan ReorderableUpcoming.
     val reorderEnabled = onMoveSessionItem != null && !selecting
     ReorderableColumn(
         items = items,
@@ -4481,8 +4198,6 @@ private fun SessionUpNextList(
                     showDuration = false,
                 )
             }
-            // v1.10.21: tombol × disembunyikan saat mode seleksi
-            // (ketuk baris = toggle, bukan hapus).
             if (onRemoveSessionItem != null && !selecting) {
                 IconButton(
                     onClick = { onRemoveSessionItem(item) },
@@ -4500,19 +4215,6 @@ private fun SessionUpNextList(
     )
 }
 
-/**
- * Isi tab UP NEXT dalam mode header mini (v1.10.7): daftar antrean
- * yang SAMA dengan tampilan penuh (drag-to-reorder +
- * "View full queue"), tanpa artwork besar/pill/gelombang/kontrol
- * di atasnya — headernya sudah diseragamkan dengan LYRICS/RELATED.
- * Baris memakai DetailTrackRow (warna teks detail gelap), cocok di
- * atas panel DetailRelatedPanelBg. Isi tetap bisa di-scroll di
- * dalam areanya; posisi scroll di-hoist (upNextCompactListState).
- *
- * v1.10.10: selama sesi Jam aktif, panel ini mencerminkan session
- * queue (sama dengan dialog Jam) lewat [SessionUpNextList] — tanpa
- * reorder dan tanpa "View full queue".
- */
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
 private fun UpNextCompactPanel(
@@ -4524,24 +4226,15 @@ private fun UpNextCompactPanel(
     onOpenQueue: () -> Unit,
     jamActive: Boolean,
     sessionQueue: List<JamQueueItem>,
-    /** Peran tamu (v1.10.42) — diteruskan ke SessionUpNextList. */
     isGuest: Boolean,
-    /** Host: lompat sesi ke item Up Next (v1.10.34). */
     onPlaySessionItem: (JamQueueItem) -> Unit,
-    /** Tamu: minta host melompat ke item Up Next (v1.10.34). */
     onRequestSessionJump: (JamQueueItem) -> Unit,
-    /** Swipe-hapus (v1.10.16). Null = nonaktif (termasuk saat sesi Jam). */
     onSwipeRemove: ((Int, Track) -> Unit)? = null,
-    /** Hapus item sesi (v1.10.18, host saja). Null = tombol hapus tidak tampil. */
     onRemoveSessionItem: ((JamQueueItem) -> Unit)? = null,
-    /** Susun ulang sesi (v1.10.36): (dari, ke) dalam sessionQueue. Null = tanpa reorder. */
     onMoveSessionItem: ((Int, Int) -> Unit)? = null,
-    /** Multi-select (v1.10.21): state dari layar detail. */
     selectionState: com.sonara.app.ui.SelectionState? = null,
-    /** Aksi bulk — toast + keluar mode ditangani layar detail. */
     onBulkAddToQueue: ((List<Track>) -> Unit)? = null,
     onBulkSave: ((List<Track>) -> Unit)? = null,
-    /** Durasi per videoId (v1.10.31) — diteruskan ke ReorderableUpcoming. */
     durations: TrackDurations? = null,
 ) {
     val selecting = selectionState?.modeActive == true
@@ -4668,7 +4361,6 @@ private fun UpNextCompactPanel(
                     onMove = { from, to -> player.moveQueue(from, to) },
                     onPlayAt = { idx -> player.playAt(idx) },
                     haptic = haptic,
-                    // v1.10.21: swipe mati saat mode seleksi.
                     onSwipeRemove = if (selecting) null else onSwipeRemove,
                     selectionState = selectionState,
                     durations = durations,
@@ -4691,7 +4383,6 @@ private fun UpNextCompactPanel(
     }
 }
 
-/** Baris tombol "Select" di atas panel UP NEXT mini (v1.10.21). */
 @Composable
 private fun CompactSelectRow(onSelect: () -> Unit) {
     Row(
@@ -4706,7 +4397,6 @@ private fun CompactSelectRow(onSelect: () -> Unit) {
     }
 }
 
-/** Baris tombol "Select" di atas daftar UP NEXT tampilan penuh (v1.10.21). */
 @Composable
 private fun DetailSelectRow(onSelect: () -> Unit) {
     Row(
@@ -4721,7 +4411,6 @@ private fun DetailSelectRow(onSelect: () -> Unit) {
     }
 }
 
-/** Lagu sesi Jam terpilih di panel mini, urutan sesi dijaga. */
 private fun compactSelectedSessionTracks(
     selectionState: com.sonara.app.ui.SelectionState?,
     sessionQueue: List<JamQueueItem>,
@@ -4737,17 +4426,278 @@ private fun compactSelectedSessionTracks(
     return out
 }
 
-/** Panel LYRICS — kartu #3D3119, ikon not, pill Share, caption sumber.
- *
- * v1.10.6: SEMUA baris memakai SATU ukuran font + lineHeight yang
- * tetap (22sp/28sp) — tidak ada lagi pembesaran baris aktif
- * (28sp/34sp) yang menggeser teks ke bawah. Penekanan baris aktif
- * HANYA lewat warna/opacity (penuh vs redup), tanpa perubahan
- * fontWeight, sehingga tinggi total daftar stabil di posisi aktif
- * mana pun. Footer (pill Share + caption) kini berada DI DALAM
- * alur kolom di bawah daftar, bukan overlay — tidak pernah
- * menutupi baris lirik yang di-scroll.
- */
+@Composable
+private fun LyricCardPickerDialog(
+    track: Track?,
+    lyrics: List<LyricsApi.Line>,
+    kind: LyricsApi.Kind,
+    source: String,
+    activeLyricIndex: Int,
+    onDismiss: () -> Unit,
+    onShare: (chosenIndices: List<Int>, style: LyricCard.CardStyle, design: LyricCard.LyricCardDesign) -> Unit,
+    initialDesign: LyricCard.LyricCardDesign = LyricCard.LyricCardDesign.GROTESQUE,
+) {
+    val context = LocalContext.current
+    val rows = remember(kind, lyrics) { pickerRows(kind, lyrics) }
+    var selected by remember(kind, lyrics, activeLyricIndex) {
+        mutableStateOf(defaultPickerSelection(kind, lyrics, activeLyricIndex))
+    }
+    var style by remember { mutableStateOf(LyricCard.CardStyle.PAPER) }
+    var design by remember { mutableStateOf(initialDesign) }
+    var preview by remember { mutableStateOf<ImageBitmap?>(null) }
+    var headerArt by remember { mutableStateOf<Bitmap?>(null) }
+    var headerTint by remember { mutableStateOf<Int?>(null) }
+    val colorScheme = MaterialTheme.colorScheme
+
+    val ordered = orderedPickerSelection(selected)
+    val accentPos = resolveAccentPosition(ordered, activeLyricIndex)
+    LaunchedEffect(track) {
+        val loaded = withContext(Dispatchers.Default) {
+            runCatching {
+                LyricCard.loadArtworkWithTint(context, track?.imageUrl)
+            }.getOrNull()
+        }
+        headerArt = loaded?.first
+        headerTint = loaded?.second
+    }
+    LaunchedEffect(ordered, style, design, track, headerArt, headerTint) {
+        preview = withContext(Dispatchers.Default) {
+            runCatching {
+                val typeface = ResourcesCompat.getFont(context, R.font.archivo_bold)
+                val lines = ordered.mapNotNull { index ->
+                    lyrics.getOrNull(index)?.text?.takeIf { it.isNotBlank() }
+                }
+                if (lines.isEmpty()) return@runCatching null
+                LyricCard.renderBitmap(
+                    lines, track?.title.orEmpty(), track?.artist.orEmpty(), source,
+                    lyricTypeface = typeface,
+                    activeLineIndex = accentPos,
+                    style = style,
+                    artwork = headerArt,
+                    tintColor = headerTint,
+                    design = design,
+                ).asImageBitmap()
+            }.getOrNull()
+        }
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = colorScheme.surface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = maxHeight * 0.92f),
+            ) {
+                Column(Modifier.padding(20.dp)) {
+                Text("Share lyric card", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Choose up to 5 lines, in song order.",
+                    fontSize = 13.sp,
+                    color = colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for ((label, value) in listOf(
+                        "Paper" to LyricCard.CardStyle.PAPER,
+                        "Tinted" to LyricCard.CardStyle.TINTED,
+                    )) {
+                        val picked = style == value
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(
+                                    if (picked) BurntOrange else colorScheme.surfaceVariant,
+                                )
+                                .border(
+                                    1.dp,
+                                    if (picked) BurntOrange else colorScheme.outline,
+                                    RoundedCornerShape(99.dp),
+                                )
+                                .clickable { style = value }
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                        ) {
+                            Text(
+                                label,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (picked) Color.White else colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "Design",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = colorScheme.onSurface,
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    for (d in LyricCard.LyricCardDesign.entries) {
+                        val picked = design == d
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(
+                                    if (picked) BurntOrange else colorScheme.surfaceVariant,
+                                )
+                                .border(
+                                    1.dp,
+                                    if (picked) BurntOrange else colorScheme.outline,
+                                    RoundedCornerShape(99.dp),
+                                )
+                                .clickable { design = d }
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                        ) {
+                            Text(
+                                d.displayName,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (picked) Color.White else colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "${selected.size}/$MAX_PICKER_LINES selected",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        "Max 5 lines",
+                        fontSize = 12.sp,
+                        color = colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                LazyColumn(
+                    Modifier
+                        .weight(1f, fill = false)
+                        .fillMaxWidth(),
+                ) {
+                    itemsIndexed(rows) { _, row ->
+                        val picked = row.index in selected
+                        val isActive = row.index == activeLyricIndex
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clickable {
+                                    val result = togglePickerSelection(selected, row.index)
+                                    if (result.accepted) selected = result.selected
+                                    else showToast(context, "Max 5 lines")
+                                }
+                                .padding(vertical = 4.dp),
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (picked) BurntOrange else Color.Transparent,
+                                    )
+                                    .border(
+                                        2.dp,
+                                        if (picked) BurntOrange else colorScheme.outline,
+                                        CircleShape,
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (picked) {
+                                    Text(
+                                        "✓",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    row.text,
+                                    fontSize = 14.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = if (picked) {
+                                        colorScheme.onSurface
+                                    } else {
+                                        colorScheme.onSurfaceVariant
+                                    },
+                                )
+                                if (row.timeMs > 0L) {
+                                    Text(
+                                        formatDurationMs(row.timeMs),
+                                        fontSize = 12.sp,
+                                        color = colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            if (isActive) {
+                                Spacer(Modifier.width(8.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(BurntOrange),
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        "Now playing",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = BurntOrange,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        val bitmap = preview
+                        if (bitmap != null) {
+                            Spacer(Modifier.height(12.dp))
+                            Image(
+                                bitmap = bitmap,
+                                contentDescription = "Lyric card preview",
+                                contentScale = ContentScale.FillWidth,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(bitmap.width.toFloat() / bitmap.height.toFloat())
+                                    .clip(RoundedCornerShape(8.dp)),
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(onClick = onDismiss) { Text("Cancel") }
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        onClick = { onShare(ordered, style, design) },
+                        enabled = canSharePickerSelection(selected),
+                    ) { Text("Share") }
+                }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun LyricsPanel(
     lyrics: List<LyricsApi.Line>,
@@ -4756,30 +4706,21 @@ private fun LyricsPanel(
     lyricsListState: androidx.compose.foundation.lazy.LazyListState,
     positionMs: Long,
     kind: LyricsApi.Kind,
-    source: String,
     onShare: () -> Unit,
-    /** Bagikan kartu lirik (v1.10.16). Null = tombol tidak tampil. */
     onShareLyricCard: (() -> Unit)? = null,
-    /** Sentuhan jari pada daftar (v1.10.19): menangguhkan follow. */
     onTouchDown: () -> Unit,
-    /** Jari lepas dari daftar (v1.10.19): hold 3 detik lalu follow lanjut. */
     onTouchUp: () -> Unit,
-    /** Lagu yang sedang tampil (v1.0.4: kunci edit/offset). */
     track: Track?,
     store: LocalStore,
-    /** Preferensi sumber lirik aktif (v1.0.4). */
     sourcePref: LyricsApi.LyricsSource,
     onSourcePrefChange: (LyricsApi.LyricsSource) -> Unit,
-    /** True bila baris yang tampil adalah hasil edit lokal (v1.0.4). */
     lyricsEdited: Boolean,
     onLyricsEdited: () -> Unit,
     perSongOffsetMs: Long,
     globalOffsetMs: Long,
     onOffsetSaved: () -> Unit,
-    /** Buka tampilan lirik fullscreen (v1.0.4). */
     onOpenFullscreen: () -> Unit,
 ) {
-    // v1.0.4: cari / edit / offset / sumber — state lokal panel.
     var showFind by remember { mutableStateOf(false) }
     var findQuery by remember { mutableStateOf("") }
     var findPos by remember { mutableStateOf(-1) }
@@ -4791,8 +4732,6 @@ private fun LyricsPanel(
     val findMatches = remember(lyrics, findQuery) {
         LyricsFindPolicy.findMatches(lyrics, findQuery)
     }
-    // Lompat ke baris hasil cari: pusatkan dengan rumus yang sama
-    // dengan follow (LyricsFollowState) — bukan scroll mentah.
     fun jumpToLyric(index: Int) {
         panelScope.launch {
             val info = lyricsListState.layoutInfo
@@ -4832,7 +4771,6 @@ private fun LyricsPanel(
                 modifier = Modifier.size(24.dp),
             )
             Spacer(Modifier.weight(1f))
-            // v1.0.4: cari di lirik.
             if (lyrics.isNotEmpty()) {
                 IconButton(
                     onClick = {
@@ -4851,7 +4789,6 @@ private fun LyricsPanel(
                         modifier = Modifier.size(22.dp),
                     )
                 }
-                // v1.0.4: edit lirik (lokal saja).
                 IconButton(
                     onClick = { showEdit = true },
                     modifier = Modifier.size(48.dp),
@@ -4863,7 +4800,6 @@ private fun LyricsPanel(
                         modifier = Modifier.size(22.dp),
                     )
                 }
-                // v1.0.4: lirik fullscreen.
                 IconButton(
                     onClick = onOpenFullscreen,
                     modifier = Modifier.size(48.dp),
@@ -4876,7 +4812,6 @@ private fun LyricsPanel(
                     )
                 }
             }
-            // v1.0.4: offset timing lirik.
             IconButton(
                 onClick = { showOffset = true },
                 modifier = Modifier.size(48.dp),
@@ -4888,8 +4823,6 @@ private fun LyricsPanel(
                     modifier = Modifier.size(22.dp),
                 )
             }
-            // Tombol kartu lirik: hanya bila ada lirik yang bisa
-            // dibagikan (synced/plain). Tanpa lirik → tidak tampil.
             if (onShareLyricCard != null && lyrics.isNotEmpty()) {
                 IconButton(
                     onClick = onShareLyricCard,
@@ -4904,7 +4837,6 @@ private fun LyricsPanel(
                 }
             }
         }
-        // v1.0.4: baris sumber + penanda edit/offset.
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -4916,7 +4848,7 @@ private fun LyricsPanel(
                 Text(
                     text = when (sourcePref) {
                         LyricsApi.LyricsSource.AUTO -> "Source: Auto"
-                        LyricsApi.LyricsSource.LRCLIB -> "Source: LRCLIB"
+                        LyricsApi.LyricsSource.LRCLIB -> "Source: Synced"
                         LyricsApi.LyricsSource.YOUTUBE_MUSIC -> "Source: YouTube Music"
                     },
                     fontSize = 13.sp,
@@ -4943,7 +4875,6 @@ private fun LyricsPanel(
                 )
             }
         }
-        // v1.0.4: baris cari — hitungan + naik/turun antar hasil.
         if (showFind && lyrics.isNotEmpty()) {
             Row(
                 Modifier.fillMaxWidth(),
@@ -5018,27 +4949,12 @@ private fun LyricsPanel(
                 color = DetailTextSecondary,
             )
         } else {
-            // v1.10.19: padding konten setengah viewport di atas/bawah
-            // agar baris PERTAMA dan TERAKHIR pun bisa dipusatkan
-            // (seperti YTM — tanpa padding, scroll mentok
-            // sebelum baris tepi mencapai tengah). Padding diukur dari
-            // tinggi area daftar yang sebenarnya (BoxWithConstraints).
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                 val halfViewport = maxHeight / 2
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
-                        // Deteksi sentuh manual (v1.10.19): mengamati
-                        // event Press/Release TANPA consume — gesture
-                        // scroll daftar tidak terganggu. Scroll
-                        // programatik tidak membangkitkan event ini.
                         .pointerInput(onTouchDown, onTouchUp) {
-                            // awaitPointerEventScope = member PointerInputScope
-                            // (versi Compose proyek — tanpa import).
-                            // Tidak ada PointerEventType.Cancel di versi
-                            // ini: lepas terdeteksi dari Release, atau dari
-                            // event apa pun tanpa pointer tertekan setelah
-                            // Press (gesture dibatalkan sistem).
                             awaitPointerEventScope {
                                 var touching = false
                                 while (true) {
@@ -5071,24 +4987,8 @@ private fun LyricsPanel(
                     ),
                 ) {
                 itemsIndexed(lyrics) { index, line ->
-                    // Lirik POLOS tidak punya baris aktif — semua
-                    // baris tampil terang merata (bukan redup seperti
-                    // baris non-aktif lirik sinkron).
                     val isPlain = kind == LyricsApi.Kind.PLAIN
                     val active = !isPlain && index == activeLyricIndex
-                    // Polish v1.10.18: SEMUA baris 22sp/28sp SERAGAM
-                    // (keputusan 10.6 + batas keras keluhan 13:19 —
-                    // tinggi daftar stabil, teks tidak kegeser).
-                    // Yang berubah: font Plus Jakarta Sans,
-                    // letterSpacing, crossfade warna, dan aksen
-                    // bar oranye di kolom tetap 14dp (kolom dicadangkan
-                    // untuk SEMUA baris — tidak ada pergeseran layout
-                    // saat baris menjadi aktif).
-                    // v1.10.22: crossfade 350ms → Motion.slowMs (450ms,
-                    // FastOutSlowIn implisit di tween) agar pergantian
-                    // baris aktif terbaca sebagai animasi yang tenang,
-                    // selaras dengan easing gulir follow. Font/
-                    // lineHeight TETAP; penekanan HANYA warna/opacity.
                     val targetColor = if (active) DetailTextPrimary
                     else if (isPlain) DetailTextPrimary.copy(alpha = 0.9f)
                     else DetailTextPrimary.copy(alpha = 0.45f)
@@ -5102,8 +5002,6 @@ private fun LyricsPanel(
                         animationSpec = tween(Motion.slowMs),
                         label = "lyricActiveBar",
                     )
-                    // v1.0.4: sorot hasil cari — hasil saat ini lebih
-                    // kuat; hasil lain samar. Tanpa cari = transparan.
                     val matchPos = findMatches.indexOf(index)
                     val isCurrentMatch = showFind && matchPos >= 0 && matchPos == findPos
                     val isMatch = showFind && matchPos >= 0
@@ -5131,10 +5029,6 @@ private fun LyricsPanel(
                             )
                         }
                         if (active && line.words.isNotEmpty()) {
-                            // Highlight PER KATA (v1.6), warna saja:
-                            // kata yang sudah dinyanyikan menyala penuh,
-                            // sisanya redup — tanpa perubahan ukuran/bobot.
-                            // Timing per kata ASLI dari sumber lirik.
                             val annotated = buildAnnotatedString {
                                 for (word in line.words) {
                                     val sung = positionMs >= word.timeMs
@@ -5172,8 +5066,6 @@ private fun LyricsPanel(
                 item { Spacer(Modifier.height(16.dp)) }
                 }
             }
-            // Footer di dalam alur (bukan overlay): pill Share di
-            // tengah + caption sumber di bawahnya.
             Spacer(Modifier.height(12.dp))
             Row(
                 Modifier
@@ -5199,29 +5091,23 @@ private fun LyricsPanel(
                 )
             }
             Spacer(Modifier.height(12.dp))
-            Text(
-                text = buildAnnotatedString {
-                    if (lyricsEdited) append("Edited on this device. ")
-                    if (kind == LyricsApi.Kind.PLAIN) {
-                        append("Untimed lyrics (from $source). ")
-                        append("Lines don't follow the song position.")
-                    } else if (lyrics.isEmpty()) {
-                        append("No lyrics available for this song.")
-                    } else {
-                        append("Synced lyrics ($source) — the active line follows the song position. Try ")
-                        withStyle(SpanStyle(textDecoration = TextDecoration.Underline)) {
-                            append("jumping with the wave")
-                        }
-                        append(" Garis Arus")
-                    }
-                },
-                fontSize = 13.sp,
-                color = DetailTextSecondary.copy(alpha = 0.8f),
-            )
+            val lyricsCaption = buildString {
+                if (lyricsEdited) append("Edited on this device. ")
+                if (kind == LyricsApi.Kind.PLAIN) {
+                    append("Untimed lyrics. ")
+                    append("Lines don't follow the song position.")
+                } else if (lyrics.isEmpty()) {
+                    append("No lyrics available for this song.")
+                }
+            }
+            if (lyricsCaption.isNotBlank()) {
+                Text(
+                    text = lyricsCaption,
+                    fontSize = 13.sp,
+                    color = DetailTextSecondary.copy(alpha = 0.8f),
+                )
+            }
         }
-        // v1.0.4: dialog cari/edit/offset/sumber — di luar rantai
-        // if/else di atas supaya tetap bisa dibuka walau lirik kosong
-        // (offset) atau saat loading.
         if (showEdit && track != null && lyrics.isNotEmpty()) {
             LyricsEditDialog(
                 lines = lyrics,
@@ -5275,12 +5161,6 @@ private fun LyricsPanel(
     }
 }
 
-/**
- * Dialog edit lirik (v1.0.4): satu field per baris, timestamp
- * dipertahankan per baris; baris yang dikosongkan dibuang saat
- * disimpan. Edit HANYA lokal di perangkat ini — tidak disinkron,
- * tidak mengubah lirik di sumber mana pun.
- */
 @Composable
 private fun LyricsEditDialog(
     lines: List<LyricsApi.Line>,
@@ -5372,11 +5252,6 @@ private fun LyricsEditDialog(
     }
 }
 
-/**
- * Dialog offset timing per-lagu (v1.0.4): geser lirik ±10 detik
- * langkah 0,5 detik. Offset global (Settings → Playback) ditampilkan
- * sebagai konteks — yang diubah di sini hanya lagu ini.
- */
 @Composable
 private fun LyricsOffsetDialog(
     perSongOffsetMs: Long,
@@ -5437,11 +5312,6 @@ private fun LyricsOffsetDialog(
     )
 }
 
-/**
- * Dialog pemilih sumber lirik (v1.0.4): Auto (perilaku lama), LRCLIB
- * saja, atau YouTube Music saja. Pilihan eksplisit tidak jatuh ke
- * sumber lain — kosong dari sumber itu tampil kosong dengan jujur.
- */
 @Composable
 private fun LyricsSourceDialog(
     current: LyricsApi.LyricsSource,
@@ -5472,7 +5342,7 @@ private fun LyricsSourceDialog(
                             Text(
                                 when (option) {
                                     LyricsApi.LyricsSource.AUTO -> "Auto"
-                                    LyricsApi.LyricsSource.LRCLIB -> "LRCLIB"
+                                    LyricsApi.LyricsSource.LRCLIB -> "Synced only"
                                     LyricsApi.LyricsSource.YOUTUBE_MUSIC -> "YouTube Music"
                                 },
                                 fontSize = 15.sp,
@@ -5482,7 +5352,7 @@ private fun LyricsSourceDialog(
                                     LyricsApi.LyricsSource.AUTO ->
                                         "Synced lyrics first, then YouTube Music."
                                     LyricsApi.LyricsSource.LRCLIB ->
-                                        "Synced or plain lyrics from LRCLIB only."
+                                        "Synced or plain lyrics from the synced provider only."
                                     LyricsApi.LyricsSource.YOUTUBE_MUSIC ->
                                         "Untimed lyrics from YouTube Music only."
                                 },
@@ -5504,18 +5374,10 @@ private fun LyricsSourceDialog(
     )
 }
 
-/**
- * Lirik fullscreen (v1.0.4): daftar sendiri dengan follow memakai
- * rumus pemusatan YANG SAMA dengan panel tab (LyricsFollowState —
- * centerScrollOffset + isNearCenter, satu koreksi). Gaya Standard /
- * Large hanya mengubah ukuran teks. Warna memakai token stage detail
- * yang sama, jadi tampil konsisten di semua 14 varian tema.
- */
 @Composable
 private fun LyricsFullscreenDialog(
     lyrics: List<LyricsApi.Line>,
     kind: LyricsApi.Kind,
-    source: String,
     activeLyricIndex: Int,
     positionMs: Long,
     lyricsEdited: Boolean,
@@ -5525,8 +5387,6 @@ private fun LyricsFullscreenDialog(
     val listState = rememberLazyListState()
     val density = LocalDensity.current
     BackHandler { onDismiss() }
-    // Follow: pusatkan baris aktif saat berpindah, verifikasi sekali
-    // dari layout segar (pola worker tab, versi ringkas).
     LaunchedEffect(activeLyricIndex) {
         if (activeLyricIndex < 0) return@LaunchedEffect
         kotlinx.coroutines.delay(60)
@@ -5696,30 +5556,25 @@ private fun LyricsFullscreenDialog(
                         item { Spacer(Modifier.height(16.dp)) }
                     }
                 }
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    text = buildString {
-                        if (lyricsEdited) append("Edited on this device. ")
-                        if (kind == LyricsApi.Kind.PLAIN) {
-                            append("Untimed lyrics (from $source).")
-                        } else {
-                            append("Synced lyrics ($source).")
-                        }
-                    },
-                    fontSize = 13.sp,
-                    color = DetailTextSecondary.copy(alpha = 0.8f),
-                )
+                val fullscreenCaption = buildString {
+                    if (lyricsEdited) append("Edited on this device. ")
+                    if (kind == LyricsApi.Kind.PLAIN) {
+                        append("Untimed lyrics.")
+                    }
+                }
+                if (fullscreenCaption.isNotBlank()) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = fullscreenCaption,
+                        fontSize = 13.sp,
+                        color = DetailTextSecondary.copy(alpha = 0.8f),
+                    )
+                }
             }
         }
     }
 }
 
-/**
- * Panel RELATED — "You might also like" dari pencarian artis yang sama
- * (data nyata YTM) + "Recommended playlists" dari playlist NYATA user
- * (playlist lokal). Kolase memakai cover lagu terkait sebagai hiasan;
- * nama + jumlah lagu playlist adalah data asli.
- */
 @Composable
 private fun RelatedPanel(
     related: List<Track>,
@@ -5799,7 +5654,6 @@ private fun RelatedPanel(
     }
 }
 
-/** Kartu kolase 2×2 untuk satu playlist di panel RELATED. */
 @Composable
 private fun PlaylistCollageCard(
     name: String,
@@ -5829,7 +5683,6 @@ private fun PlaylistCollageCard(
                     CollageCell(covers.getOrNull(3), Modifier.weight(1f))
                 }
             }
-            // Avatar inisial di sudut kiri bawah kolase (sesuai referensi).
             Box(
                 Modifier
                     .align(Alignment.BottomStart)
@@ -5879,7 +5732,6 @@ private fun CollageCell(track: Track?, modifier: Modifier = Modifier) {
     }
 }
 
-/** Resolve track playlist dari lagu yang dikenal: disukai + terkait. */
 private fun resolvePlaylistTracks(
     ids: List<String>,
     related: List<Track>,
@@ -5898,7 +5750,6 @@ private fun resolvePlaylistCovers(
     return (resolved + related).distinctBy { it.id }.take(4)
 }
 
-/** Bagikan lagu — teks + tautan YouTube Music aslinya (format sama dengan sheet, v1.10.4). */
 private fun shareTrack(context: Context, track: Track) {
     val intent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
@@ -5928,7 +5779,6 @@ fun CrashReportScreen(
             .verticalScroll(rememberScrollState())
             .padding(20.dp),
     ) {
-        // v1.10.1: tombol Back di kiri atas.
         ArusBackButton(onClick = onBack)
         Spacer(Modifier.height(8.dp))
         Text("Crash Report", fontSize = Type.screenTitle, fontWeight = FontWeight.Bold)

@@ -52,20 +52,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Target halaman acara podcast: browseId MPSP… + judul fallback dari hasil search. */
 data class PodcastTarget(val browseId: String, val title: String)
 
-/**
- * Halaman acara podcast (v1.0.5) — masuk back-stack yang sudah ada.
- *
- * Semua konten dari API InnerTube (/browse WEB_REMIX, signed-out):
- * header (judul + host + deskripsi + artwork), daftar episode
- * (judul + info tonton/tanggal + durasi + deskripsi), paginasi
- * "Load more" dari continuation token, tombol Follow (lokal saja),
- * dan tandai played per episode (lokal saja). Episode yang sedang
- * diputar memakai posisi-lanjut yang sama dengan konten panjang lain.
- * Bila browse gagal, empty state jujur + Try again — bukan halaman palsu.
- */
 @Composable
 fun PodcastShowScreen(
     state: SonaraState,
@@ -81,7 +69,6 @@ fun PodcastShowScreen(
     var loadingMore by remember(target) { mutableStateOf(false) }
     var moreFailed by remember(target) { mutableStateOf(false) }
     var descriptionExpanded by remember(target) { mutableStateOf(false) }
-    // Dibaca ulang tiap toggle played/follow (store tidak reaktif).
     var playedTick by remember(target) { mutableStateOf(0) }
     val currentTrack by state.player.currentTrack.collectAsState()
     val isPlaying by state.player.isPlaying.collectAsState()
